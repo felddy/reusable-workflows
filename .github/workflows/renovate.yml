@@ -85,7 +85,9 @@ jobs:
           # This list must cover every datasource that any caller's
           # renovate.json uses: a blocked registry surfaces to Renovate
           # as ECONNREFUSED, which aborts the caller's entire run
-          # (npm: registry.npmjs.org, node-version: nodejs.org).
+          # (npm: registry.npmjs.org, node-version: nodejs.org,
+          # custom datasources reading repo-published JSON:
+          # raw.githubusercontent.com).
           # RENOVATE_EXIT_CODE_FOR_ERRORS below turns such aborts into
           # job failures instead of silent green runs.
           allowed-endpoints: >
@@ -99,6 +101,7 @@ jobs:
             objects.githubusercontent.com:443
             pkg-containers.githubusercontent.com:443
             pypi.org:443
+            raw.githubusercontent.com:443
             registry-1.docker.io:443
             registry.npmjs.org:443
             release-assets.githubusercontent.com:443
