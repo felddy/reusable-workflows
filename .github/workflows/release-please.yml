@@ -93,6 +93,60 @@ jobs:
           config-file: ${{ inputs.config-file }}
           manifest-file: ${{ inputs.manifest-file }}
 
+      - name: Guard release PRs against version-file downgrades
+        if: steps.release.outputs.prs_created == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ steps.release.outputs.pr }}
+          CONFIG_FILE: ${{ inputs.config-file }}
+        run: |
+          # A release PR must never move a package's version-file backwards.
+          # That happens when the version-file is bumped directly on the
+          # base branch (for example by a Renovate upgrade) but the
+          # Release-As directive that should pin the matching release never
+          # reaches release-please, which then computes a lower version and
+          # writes it over the newer one
+          # (felddy/foundryvtt-docker#1631 shipped that downgrade diff).
+          fetch_file() { # <path> <ref> -> file content, empty if absent
+            gh api "repos/${GITHUB_REPOSITORY}/contents/${1}?ref=${2}" \
+              --jq '.content' 2> /dev/null | base64 -d || true
+          }
+          head_ref=$(jq -r '.headBranchName // empty' <<< "${PR}")
+          if [ -z "${head_ref}" ]; then
+            echo "No release PR branch reported; nothing to check."
+            exit 0
+          fi
+          base_ref="${GITHUB_REF_NAME}"
+          config=$(fetch_file "${CONFIG_FILE}" "${base_ref}")
+          status=0
+          while IFS=$'\t' read -r pkg_dir version_file; do
+            [ -n "${version_file}" ] || continue
+            path="${version_file}"
+            [ "${pkg_dir}" = "." ] || path="${pkg_dir}/${version_file}"
+            base_v=$(fetch_file "${path}" "${base_ref}" | tr -d '[:space:]')
+            head_v=$(fetch_file "${path}" "${head_ref}" | tr -d '[:space:]')
+            if [ -z "${base_v}" ] || [ -z "${head_v}" ]; then
+              continue
+            fi
+            lowest=$(printf '%s\n%s\n' "${base_v}" "${head_v}" \
+              | sort -V | head -n 1)
+            if [ "${head_v}" != "${base_v}" ] \
+              && [ "${lowest}" = "${head_v}" ]; then
+              echo "::error::Release PR would downgrade ${path}" \
+                "from ${base_v} to ${head_v}. A version directive" \
+                "(Release-As) probably failed to reach release-please;" \
+                "do not merge the release PR until it targets" \
+                "${base_v} or later."
+              status=1
+            else
+              echo "${path}: ${base_v} -> ${head_v} (ok)"
+            fi
+          done < <(jq -r '
+            .packages | to_entries[]
+            | [.key, (.value["version-file"] // "")] | @tsv
+          ' <<< "${config}")
+          exit "${status}"
+
       - name: Advance floating major tag
         if: >
           inputs.advance-floating-major
