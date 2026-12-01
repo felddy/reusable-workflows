@@ -734,7 +734,7 @@ jobs:
       - name: Generate SBOM with Syft
         id: generate-sbom
         if: inputs.push && steps.check-attestations.outputs.has_sbom != 'true'
-        uses: anchore/sbom-action@v0.24.3
+        uses: anchore/sbom-action@v0.24.4
         with:
           image: ghcr.io/${{ inputs.image-name }}@${{ steps.build.outputs.digest }}
           format: spdx-json
