@@ -44,7 +44,7 @@ on: # yamllint disable-line rule:truthy
         type: string
       shfmt-version:
         # renovate: datasource=github-releases depName=mvdan/sh
-        default: v3.14.1
+        default: v3.15.0
         description: The version of shfmt (shell format) to use.
         required: false
         type: string
