@@ -156,7 +156,7 @@ repos:
         args:
           - --py310-plus
   - repo: https://github.com/astral-sh/uv-pre-commit
-    rev: 0.13.10
+    rev: 0.13.12
     hooks:
       - id: uv-lock
   - repo: local
@@ -189,7 +189,7 @@ repos:
         additional_dependencies:
           - ansible-core>=2.17.7
   - repo: https://github.com/antonbabenko/pre-commit-terraform
-    rev: v1.109.5
+    rev: v1.109.6
     hooks:
       - id: terraform_fmt
       - id: terraform_validate
