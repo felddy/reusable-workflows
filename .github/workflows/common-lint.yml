@@ -31,7 +31,7 @@ on: # yamllint disable-line rule:truthy
         required: false
         type: string
       lint-config-ref:
-        default: v6
+        default: v7
         description: >
           Ref of felddy/reusable-workflows to read the central
           pre-commit base from when rendering the caller's lint

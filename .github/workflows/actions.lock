@@ -19,9 +19,6 @@ workflows:
         - 'actions/setup-go@v7.1.0'
         - 'astral-sh/setup-uv@v10.4.0'
         - 'step-security/harden-runner@v2.23.0'
-    '.github/workflows/config-sync.yml':
-        - 'actions/checkout@v7.0.1'
-        - 'step-security/harden-runner@v2.23.0'
     '.github/workflows/container-build.yml':
         - 'actions/attest@v4.2.2'
         - 'actions/checkout@v7.0.1'
