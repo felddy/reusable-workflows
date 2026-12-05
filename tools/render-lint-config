@@ -9,7 +9,7 @@
 # artifact: repositories using this helper gitignore it.
 #
 # Ref resolution: an overlay "# lint-base-version: vX.Y.Z" pin wins,
-# then the LINT_CONFIG_REF environment variable, then "v6". Exact
+# then the LINT_CONFIG_REF environment variable, then "v7". Exact
 # version pins are cached indefinitely (releases are immutable);
 # floating refs are refetched after REFETCH_TTL_HOURS (default 24).
 # When a fetch fails but a cached copy exists, the cache is used with a
@@ -21,7 +21,7 @@
 set -euo pipefail
 
 CENTRAL_RAW="https://raw.githubusercontent.com/felddy/reusable-workflows"
-DEFAULT_REF="v6"
+DEFAULT_REF="v7"
 REFETCH_TTL_HOURS="${REFETCH_TTL_HOURS:-24}"
 
 usage() {

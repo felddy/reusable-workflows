@@ -30,7 +30,6 @@ runs the exact file consumers call.
 | `ci-gate.yml` | Reusable | Aggregate status check for branch protection |
 | `codeql-analysis.yml` | Dual-trigger | CodeQL scanning over a caller-supplied language matrix |
 | `common-lint.yml` | Reusable | Run pre-commit linters with the config rendered from the central base at run time |
-| `config-sync.yml` | Reusable | **Deprecated** (removal in v7): regenerate a caller's committed pre-commit config |
 | `dependency-review.yml` | Dual-trigger | Fail PRs that introduce known-vulnerable dependencies |
 | `diagnostics.yml` | Reusable | Emit runner and environment diagnostics |
 | `dockerhub-description.yml` | Reusable | Publish README to DockerHub (maintenance-only) |
@@ -106,7 +105,7 @@ commits no lint config at all:
 
 - A repository with a `.pre-commit-overlay.yaml` lints against the
   central base ([`lint-config/pre-commit-base.yaml`](lint-config/pre-commit-base.yaml)
-  at the `lint-config-ref` input, default `v6`) merged with its overlay,
+  at the `lint-config-ref` input, default `v7`) merged with its overlay,
   rendered at run time. A release of this repository reaches every
   floating consumer on its next lint run. An overlay may pin the base to
   an exact release with a `# lint-base-version: vX.Y.Z` comment.
@@ -130,7 +129,7 @@ fetches and runs it:
 helper="${XDG_CACHE_HOME:-$HOME/.cache}/felddy-lint/render-lint-config"
 mkdir -p "${helper%/*}"
 curl -fsSL -o "${helper}.tmp" \
-  https://raw.githubusercontent.com/felddy/reusable-workflows/v6/tools/render-lint-config &&
+  https://raw.githubusercontent.com/felddy/reusable-workflows/v7/tools/render-lint-config &&
   mv "${helper}.tmp" "${helper}" || rm -f "${helper}.tmp"
 bash "${helper}" --install
 ```
