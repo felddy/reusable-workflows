@@ -1,15 +1,23 @@
 ---
 name: Lint
 
-# This reusable workflow runs the configured pre-commit hooks on the
-# repository.  It handles caching and installation of the hooks.
+# This reusable workflow runs pre-commit hooks on the repository.  It
+# handles caching and installation of the hooks and selects the
+# configuration to run:
+#
+# - A caller with a .pre-commit-overlay.yaml lints against the central
+#   base (lint-config/pre-commit-base.yaml at the resolved ref) merged
+#   with its overlay, rendered at run time; a committed
+#   .pre-commit-config.yaml is ignored.
+# - A caller with a committed .pre-commit-config.yaml and no overlay
+#   lints against the committed file, unchanged.
+# - A caller with neither lints against the pure central base.
 #
 # uv provisions Python and a pinned pre-commit (pre-commit-version
-# input), so a repository whose only Python artifact is
-# .pre-commit-config.yaml lints with no extra files.  Repositories
-# whose local hooks import project code can opt in to
-# sync-project-deps, which installs the caller's test dependency group
-# from uv.lock before the hooks run.
+# input), so a repository with no lint artifacts at all lints with no
+# extra files.  Repositories whose local hooks import project code can
+# opt in to sync-project-deps, which installs the caller's test
+# dependency group from uv.lock before the hooks run.
 
 # Permissions are set at the job level; default to none at workflow level.
 permissions: {}
@@ -26,9 +34,11 @@ on: # yamllint disable-line rule:truthy
         default: v6
         description: >
           Ref of felddy/reusable-workflows to read the central
-          pre-commit base from when checking a generated
-          .pre-commit-config.yaml. Only used when the caller has a
-          .pre-commit-overlay.yaml.
+          pre-commit base from when rendering the caller's lint
+          configuration at run time. Not used when the caller has a
+          committed .pre-commit-config.yaml and no
+          .pre-commit-overlay.yaml. An overlay's "# lint-base-version"
+          pin comment overrides this ref.
         required: false
         type: string
       pre-commit-version:
@@ -115,6 +125,59 @@ jobs:
           enable-cache: true
           python-version: ${{ inputs.python-version }}
 
+      # Selects the configuration pre-commit runs (see the workflow
+      # header for the three caller shapes). A repository may pin its
+      # lint base to an exact release with a "# lint-base-version:
+      # vX.Y.Z" comment in its overlay; the floating input ref is the
+      # fallback. The pin must look like a version tag so it cannot
+      # smuggle URL path segments. The two central files are fetched
+      # raw rather than checked out: CodeQL flags a privileged checkout
+      # at an input-controlled ref as a cache-poisoning vector. This
+      # repository always lints from its own working tree (its base may
+      # be ahead of any released ref); its lint-config-check hook keeps
+      # the committed file matching base plus overlay.
+      - name: Select pre-commit configuration
+        id: lint-config
+        env:
+          CENTRAL_RAW: https://raw.githubusercontent.com/felddy/reusable-workflows
+          LINT_CONFIG_REF: ${{ inputs.lint-config-ref }}
+          SELF_REPOSITORY: ${{ github.repository == 'felddy/reusable-workflows' }}
+        run: |
+          emit() {
+            echo "path=${1}" >> "$GITHUB_OUTPUT"
+            echo "hash=$(sha256sum "${1}" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          }
+          if [[ "${SELF_REPOSITORY}" == "true" ]] ||
+            [[ -f .pre-commit-config.yaml && ! -f .pre-commit-overlay.yaml ]]; then
+            emit .pre-commit-config.yaml
+            exit 0
+          fi
+          if [[ -f .pre-commit-overlay.yaml ]]; then
+            pin=$(sed -n 's/^# lint-base-version: *//p' .pre-commit-overlay.yaml | head -1)
+            if printf '%s' "${pin}" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+              LINT_CONFIG_REF="${pin}"
+            fi
+          fi
+          central="${RUNNER_TEMP}/lint-central"
+          mkdir -p "${central}"
+          for file in tools/merge_precommit.py lint-config/pre-commit-base.yaml; do
+            if ! curl -fsSL --output "${central}/$(basename "${file}")" \
+              "${CENTRAL_RAW}/${LINT_CONFIG_REF}/${file}"; then
+              echo "::error::Could not fetch ${file} from felddy/reusable-workflows at ref '${LINT_CONFIG_REF}'."
+              exit 1
+            fi
+          done
+          # merge_precommit.py needs PyYAML, which the runner's Python
+          # does not guarantee; uv supplies it in an ephemeral
+          # environment. The overlay argument is optional and skipped
+          # when the file does not exist.
+          uv run --no-project --with pyyaml python \
+            "${central}/merge_precommit.py" \
+            "${central}/pre-commit-base.yaml" \
+            .pre-commit-overlay.yaml \
+            --output "${RUNNER_TEMP}/pre-commit-rendered.yaml"
+          emit "${RUNNER_TEMP}/pre-commit-rendered.yaml"
+
       # Local hooks that import project code (mypy-style) need the
       # caller's test dependency group on the PATH; every other hook
       # runs without touching project dependencies.
@@ -149,7 +212,7 @@ jobs:
             ~/.cache/pre-commit
             ${{ steps.go-cache.outputs.dir }}
           key: "${{ env.BASE_CACHE_KEY }}\
-            ${{ hashFiles('.pre-commit-config.yaml') }}"
+            ${{ steps.lint-config.outputs.hash }}"
           restore-keys: |
             ${{ env.BASE_CACHE_KEY }}
 
@@ -163,49 +226,14 @@ jobs:
       # version; uvx reuses the cached tool environment across steps.
       - name: Set up pre-commit hook environments
         env:
+          LINT_CONFIG: ${{ steps.lint-config.outputs.path }}
           PRE_COMMIT_VERSION: ${{ inputs.pre-commit-version }}
           PYTHON_VERSION: ${{ inputs.python-version }}
-        run: uvx --python "${PYTHON_VERSION}" "pre-commit@${PRE_COMMIT_VERSION}" install-hooks
+        run: uvx --python "${PYTHON_VERSION}" "pre-commit@${PRE_COMMIT_VERSION}" install-hooks --config "${LINT_CONFIG}"
 
       - name: Run pre-commit on all files
         env:
+          LINT_CONFIG: ${{ steps.lint-config.outputs.path }}
           PRE_COMMIT_VERSION: ${{ inputs.pre-commit-version }}
           PYTHON_VERSION: ${{ inputs.python-version }}
-        run: uvx --python "${PYTHON_VERSION}" "pre-commit@${PRE_COMMIT_VERSION}" run --all-files
-
-      # Repositories with a .pre-commit-overlay.yaml generate their
-      # .pre-commit-config.yaml from the central base; a hand edit to
-      # the generated file must fail lint. The two central files are
-      # fetched raw rather than checked out: CodeQL flags a privileged
-      # checkout at an input-controlled ref as a cache-poisoning vector.
-      # This repository checks itself with its lint-config-check hook
-      # instead (its base may be ahead of any released ref).
-      - name: Check generated pre-commit config against the central base
-        if: hashFiles('.pre-commit-overlay.yaml') != '' && github.repository != 'felddy/reusable-workflows'
-        env:
-          CENTRAL_RAW: https://raw.githubusercontent.com/felddy/reusable-workflows
-          LINT_CONFIG_REF: ${{ inputs.lint-config-ref }}
-        run: |
-          # A repository may pin its lint base to an exact release with a
-          # "# lint-base-version: vX.Y.Z" comment in its overlay (bumped
-          # by Renovate, which regenerates the config in the same PR);
-          # the floating input ref is the fallback. The pin must look
-          # like a version tag so it cannot smuggle URL path segments.
-          pin=$(sed -n 's/^# lint-base-version: *//p' .pre-commit-overlay.yaml | head -1)
-          if printf '%s' "${pin}" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
-            LINT_CONFIG_REF="${pin}"
-          fi
-          central=$(mktemp -d)
-          trap 'rm -rf "${central}"' EXIT
-          curl -fsSL --output "${central}/merge_precommit.py" \
-            "${CENTRAL_RAW}/${LINT_CONFIG_REF}/tools/merge_precommit.py"
-          curl -fsSL --output "${central}/pre-commit-base.yaml" \
-            "${CENTRAL_RAW}/${LINT_CONFIG_REF}/lint-config/pre-commit-base.yaml"
-          # merge_precommit.py needs PyYAML, which the runner's Python
-          # does not guarantee; uv supplies it in an ephemeral
-          # environment.
-          uv run --no-project --with pyyaml python \
-            "${central}/merge_precommit.py" \
-            "${central}/pre-commit-base.yaml" \
-            .pre-commit-overlay.yaml \
-            --check .pre-commit-config.yaml
+        run: uvx --python "${PYTHON_VERSION}" "pre-commit@${PRE_COMMIT_VERSION}" run --all-files --config "${LINT_CONFIG}"

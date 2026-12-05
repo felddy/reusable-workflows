@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# Render the local pre-commit configuration from the central base.
+#
+# Fetches lint-config/pre-commit-base.yaml and tools/merge_precommit.py
+# from felddy/reusable-workflows at the resolved ref, merges the
+# repository's optional .pre-commit-overlay.yaml on top, and writes the
+# result to .pre-commit-config.yaml in the repository root so plain
+# pre-commit commands work without flags. The rendered file is a local
+# artifact: repositories using this helper gitignore it.
+#
+# Ref resolution: an overlay "# lint-base-version: vX.Y.Z" pin wins,
+# then the LINT_CONFIG_REF environment variable, then "v6". Exact
+# version pins are cached indefinitely (releases are immutable);
+# floating refs are refetched after REFETCH_TTL_HOURS (default 24).
+# When a fetch fails but a cached copy exists, the cache is used with a
+# warning so offline work keeps linting.
+#
+# Usage: render-lint-config [--install]
+#   --install   also run `pre-commit install` after rendering
+
+set -euo pipefail
+
+CENTRAL_RAW="https://raw.githubusercontent.com/felddy/reusable-workflows"
+DEFAULT_REF="v6"
+REFETCH_TTL_HOURS="${REFETCH_TTL_HOURS:-24}"
+
+usage() {
+  echo "Usage: $(basename "$0") [--install]" >&2
+  exit 2
+}
+
+install_hooks=false
+for arg in "$@"; do
+  case "${arg}" in
+    --install) install_hooks=true ;;
+    *) usage ;;
+  esac
+done
+
+if ! command -v uv > /dev/null; then
+  echo "ERROR: uv is required (https://docs.astral.sh/uv/)." >&2
+  exit 1
+fi
+
+repo_root=$(git rev-parse --show-toplevel)
+cd "${repo_root}"
+
+config_path=".pre-commit-config.yaml"
+if git ls-files --error-unmatch "${config_path}" > /dev/null 2>&1; then
+  echo "ERROR: ${config_path} is tracked by git; this repository commits" >&2
+  echo "its pre-commit config rather than rendering it. Delete and" >&2
+  echo "gitignore the file to adopt run-time rendering." >&2
+  exit 1
+fi
+
+ref="${LINT_CONFIG_REF:-${DEFAULT_REF}}"
+if [[ -f .pre-commit-overlay.yaml ]]; then
+  pin=$(sed -n 's/^# lint-base-version: *//p' .pre-commit-overlay.yaml | head -1)
+  if grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' <<< "${pin}"; then
+    ref="${pin}"
+  fi
+fi
+
+cache_dir="${XDG_CACHE_HOME:-${HOME}/.cache}/felddy-lint/${ref}"
+mkdir -p "${cache_dir}"
+
+fresh() {
+  # True when the cached copy exists and either the ref is an exact
+  # (immutable) release or the copy is younger than the refetch TTL.
+  [[ -s "${cache_dir}/${1}" ]] || return 1
+  if grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' <<< "${ref}"; then
+    return 0
+  fi
+  [[ -n $(find "${cache_dir}/${1}" -mmin "-$((REFETCH_TTL_HOURS * 60))" 2> /dev/null) ]]
+}
+
+fetch() {
+  local file="${1}" name
+  name=$(basename "${file}")
+  if fresh "${name}"; then
+    return 0
+  fi
+  if curl -fsSL --output "${cache_dir}/${name}.tmp" "${CENTRAL_RAW}/${ref}/${file}"; then
+    mv "${cache_dir}/${name}.tmp" "${cache_dir}/${name}"
+  else
+    rm -f "${cache_dir}/${name}.tmp"
+    if [[ -s "${cache_dir}/${name}" ]]; then
+      echo "WARNING: could not refresh ${name} at ref '${ref}'; using cached copy." >&2
+    else
+      echo "ERROR: could not fetch ${file} at ref '${ref}' and no cached copy exists." >&2
+      exit 1
+    fi
+  fi
+}
+
+fetch tools/merge_precommit.py
+fetch lint-config/pre-commit-base.yaml
+
+# merge_precommit.py needs PyYAML, which the system Python does not
+# guarantee; uv supplies it in an ephemeral environment. The overlay
+# argument is optional and skipped when the file does not exist.
+uv run --no-project --with pyyaml python \
+  "${cache_dir}/merge_precommit.py" \
+  "${cache_dir}/pre-commit-base.yaml" \
+  .pre-commit-overlay.yaml \
+  --output "${config_path}"
+echo "Rendered ${config_path} from the central base at ref '${ref}'."
+
+if "${install_hooks}"; then
+  if command -v pre-commit > /dev/null; then
+    pre-commit install
+  else
+    uvx pre-commit install
+  fi
+fi

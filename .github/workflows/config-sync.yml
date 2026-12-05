@@ -1,6 +1,12 @@
 ---
 name: Config Sync
 
+# DEPRECATED — removal planned for v7. common-lint.yml renders the
+# caller's configuration from the central base at run time, so the
+# committed generated file this workflow maintains is no longer needed.
+# Migrated consumers delete their config-sync stub along with the
+# committed .pre-commit-config.yaml.
+#
 # Reusable housekeeping workflow (docs/v5/plan.md, D10): regenerates the
 # caller's .pre-commit-config.yaml from the central base in this
 # repository plus the caller's optional .pre-commit-overlay.yaml, and
