@@ -29,8 +29,8 @@ runs the exact file consumers call.
 | `python-build.yml` | Reusable | Test, build, and wheel-verify a uv-managed Python library across interpreters |
 | `ci-gate.yml` | Reusable | Aggregate status check for branch protection |
 | `codeql-analysis.yml` | Dual-trigger | CodeQL scanning over a caller-supplied language matrix |
-| `common-lint.yml` | Reusable | Run pre-commit linters across the repository |
-| `config-sync.yml` | Reusable | Regenerate a caller's pre-commit config from the central base; auto-PR on drift |
+| `common-lint.yml` | Reusable | Run pre-commit linters with the config rendered from the central base at run time |
+| `config-sync.yml` | Reusable | **Deprecated** (removal in v7): regenerate a caller's committed pre-commit config |
 | `dependency-review.yml` | Dual-trigger | Fail PRs that introduce known-vulnerable dependencies |
 | `diagnostics.yml` | Reusable | Emit runner and environment diagnostics |
 | `dockerhub-description.yml` | Reusable | Publish README to DockerHub (maintenance-only) |
@@ -98,6 +98,46 @@ events the final digest is recorded in the release notes.
 tags, scans them for new CVEs without pulling any image, refreshes the
 vulnerability attestations, and fails above the severity threshold — so
 full rebuilds only happen weekly.
+
+## Linting ##
+
+`common-lint.yml` selects the configuration it runs, so a consumer
+commits no lint config at all:
+
+- A repository with a `.pre-commit-overlay.yaml` lints against the
+  central base ([`lint-config/pre-commit-base.yaml`](lint-config/pre-commit-base.yaml)
+  at the `lint-config-ref` input, default `v6`) merged with its overlay,
+  rendered at run time. A release of this repository reaches every
+  floating consumer on its next lint run. An overlay may pin the base to
+  an exact release with a `# lint-base-version: vX.Y.Z` comment.
+- A repository with a committed `.pre-commit-config.yaml` and no
+  overlay lints against the committed file, unchanged.
+- A repository with neither lints against the pure central base.
+
+Overlay semantics are documented in
+[`tools/merge_precommit.py`](tools/merge_precommit.py): top-level keys
+deep-merge with the overlay winning, overlay repos matched by URL
+replace same-id hooks and append new ones, and unmatched overlay repos
+append after the base.
+
+For local git hooks, [`tools/render-lint-config`](tools/render-lint-config)
+renders the same configuration to a gitignored `.pre-commit-config.yaml`
+(24-hour refetch TTL, cached fallback when offline) so plain
+`pre-commit` commands work without flags. A consumer's `setup-env`
+fetches and runs it:
+
+```bash
+helper="${XDG_CACHE_HOME:-$HOME/.cache}/felddy-lint/render-lint-config"
+mkdir -p "${helper%/*}"
+curl -fsSL -o "${helper}.tmp" \
+  https://raw.githubusercontent.com/felddy/reusable-workflows/v6/tools/render-lint-config &&
+  mv "${helper}.tmp" "${helper}" || rm -f "${helper}.tmp"
+bash "${helper}" --install
+```
+
+The base expects the standard linter settings dotfiles where the
+relevant hooks apply (`.mdl_config.yaml` always; `.bandit.yml` when a
+`tests/` tree exists).
 
 ## Verifying published images ##
 
