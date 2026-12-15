@@ -32,6 +32,9 @@ on: # yamllint disable-line rule:truthy
 jobs:
   publish:
     runs-on: ubuntu-latest
+    permissions:
+      # Required for private callers' checkouts.
+      contents: read
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@v2.24.0
