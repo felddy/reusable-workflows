@@ -32,6 +32,11 @@ on: # yamllint disable-line rule:truthy
 jobs:
   publish:
     runs-on: ubuntu-latest
+    permissions:
+      # Same shape as common-lint's lint job: without a job-level grant
+      # under the workflow-level `permissions: {}`, the token is
+      # metadata-only and a private caller's checkout fails.
+      contents: read
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@v2.24.0

@@ -102,6 +102,14 @@ jobs:
     # and style deviations.
     name: Lint sources
     runs-on: ubuntu-latest
+    permissions:
+      # A reusable workflow's job gets only what it declares (bounded by
+      # the caller's grant); with nothing declared under the
+      # workflow-level `permissions: {}`, the token collapses to
+      # metadata-only. Public checkouts hide that — unauthenticated
+      # fetches succeed — but a private caller fails at checkout with
+      # "Repository not found".
+      contents: read
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@v2.24.0
