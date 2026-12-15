@@ -25,9 +25,31 @@ permissions: {}
 on: # yamllint disable-line rule:truthy
   workflow_call:
     inputs:
+      go-critic-version:
+        # renovate: datasource=github-releases depName=go-critic/go-critic
+        default: v0.15.0
+        description: The version of go-critic to use.
+        required: false
+        type: string
       go-version:
         default: "1.26"
-        description: The version of Go to use.
+        description: >
+          The version of Go to use. Must be at least the `go` directive
+          in the caller's go.mod: the Go hook tools (staticcheck in
+          particular) are built with this toolchain and refuse modules
+          newer than it.
+        required: false
+        type: string
+      goimports-version:
+        # renovate: datasource=go depName=golang.org/x/tools
+        default: v0.54.0
+        description: The version of goimports (golang.org/x/tools) to use.
+        required: false
+        type: string
+      gosec-version:
+        # renovate: datasource=github-releases depName=securego/gosec
+        default: v2.30.0
+        description: The version of gosec to use.
         required: false
         type: string
       lint-config-ref:
@@ -56,6 +78,12 @@ on: # yamllint disable-line rule:truthy
         # renovate: datasource=github-releases depName=mvdan/sh
         default: v3.15.0
         description: The version of shfmt (shell format) to use.
+        required: false
+        type: string
+      staticcheck-version:
+        # renovate: datasource=go depName=honnef.co/go/tools
+        default: v0.8.2
+        description: The version of staticcheck to use.
         required: false
         type: string
       sync-project-deps:
@@ -220,6 +248,28 @@ jobs:
         env:
           SHFMT_VERSION: ${{ inputs.shfmt-version }}
         run: go install "mvdan.cc/sh/v3/cmd/shfmt@${SHFMT_VERSION}"
+
+      # The central base's Go hooks invoke these binaries; the
+      # TekWizely wrappers fail with "command not found" when they are
+      # absent. Skipped entirely for callers with no Go files, so
+      # non-Go repositories pay nothing.
+      - name: Install Go hook tools
+        if: hashFiles('**/*.go') != ''
+        env:
+          GO_CRITIC_VERSION: ${{ inputs.go-critic-version }}
+          GOIMPORTS_VERSION: ${{ inputs.goimports-version }}
+          GOSEC_VERSION: ${{ inputs.gosec-version }}
+          STATICCHECK_VERSION: ${{ inputs.staticcheck-version }}
+        run: |
+          go install "github.com/go-critic/go-critic/cmd/gocritic@${GO_CRITIC_VERSION}"
+          # The module installs `gocritic`, but TekWizely v1.0.0-rc.4
+          # (the base's pin, newest release) invokes `go-critic`; the
+          # rename fix upstream is unreleased. Drop the link when the
+          # base moves past rc.4.
+          ln -sf "$(go env GOPATH)/bin/gocritic" "$(go env GOPATH)/bin/go-critic"
+          go install "golang.org/x/tools/cmd/goimports@${GOIMPORTS_VERSION}"
+          go install "github.com/securego/gosec/v2/cmd/gosec@${GOSEC_VERSION}"
+          go install "honnef.co/go/tools/cmd/staticcheck@${STATICCHECK_VERSION}"
 
       # pre-commit runs as a pinned uv tool rather than from a project
       # environment, so a consumer's lockfile cannot shift the linter
