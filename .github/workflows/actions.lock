@@ -74,7 +74,7 @@ workflows:
         - 'step-security/harden-runner@v2.24.0'
     '.github/workflows/diagnostics.yml':
         - 'crazy-max/ghaction-dump-context@v3.1.0'
-        - 'crazy-max/ghaction-github-status@v5.0.0'
+        - 'crazy-max/ghaction-github-status@v5.1.0'
         - 'step-security/harden-runner@v2.24.0'
     '.github/workflows/dockerhub-description.yml':
         - 'actions/checkout@v7.0.1'
@@ -94,7 +94,7 @@ workflows:
         - 'astral-sh/setup-uv@v10.4.2'
         - 'step-security/harden-runner@v2.24.0'
     '.github/workflows/release-please.yml':
-        - 'googleapis/release-please-action@v5.0.0'
+        - 'googleapis/release-please-action@v5.0.1'
         - 'step-security/harden-runner@v2.24.0'
     '.github/workflows/render-docs.yml':
         - 'actions/checkout@v7.0.1'
@@ -102,7 +102,7 @@ workflows:
         - 'step-security/harden-runner@v2.24.0'
     '.github/workflows/renovate.yml':
         - 'actions/create-github-app-token@v3.4.0'
-        - 'renovatebot/github-action@v48.0.1'
+        - 'renovatebot/github-action@v48.0.2'
         - 'step-security/harden-runner@v2.24.0'
     '.github/workflows/scorecards.yml':
         - 'actions/checkout@v7.0.1'
@@ -115,7 +115,7 @@ workflows:
         - 'step-security/harden-runner@v2.24.0'
     '.github/workflows/sync-labels.yml':
         - 'actions/checkout@v7.0.1'
-        - 'crazy-max/ghaction-github-labeler@v6.0.0'
+        - 'crazy-max/ghaction-github-labeler@v7.0.0'
         - 'step-security/harden-runner@v2.24.0'
 dependencies:
     'actions/attest-build-provenance@v4.2.2':
@@ -260,9 +260,9 @@ dependencies:
         repo_id: 286865579
         uses:
             - 'actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3'
-    'crazy-max/ghaction-github-labeler@v6.0.0':
-        ref: 'v6.0.0'
-        commit: 'sha1-548a7c3603594ec17c819e1239f281a3b801ab4d'
+    'crazy-max/ghaction-github-labeler@v7.0.0':
+        ref: 'v7.0.0'
+        commit: 'sha1-092cfbf23c7572d3b5d55be3d667ede3df412e52'
         owner_id: 1951866
         repo_id: 216050313
     'crazy-max/ghaction-github-status@v4':
@@ -270,9 +270,9 @@ dependencies:
         commit: 'sha1-fa6ac37620bc5d44b93e15caed498629665e9ff5'
         owner_id: 1951866
         repo_id: 266215609
-    'crazy-max/ghaction-github-status@v5.0.0':
-        ref: 'v5.0.0'
-        commit: 'sha1-f0ef9e1cf727f9f76f8485f8c525fa03afc4ec02'
+    'crazy-max/ghaction-github-status@v5.1.0':
+        ref: 'v5.1.0'
+        commit: 'sha1-932ab9a351bb7d253906335c413511165765951a'
         owner_id: 1951866
         repo_id: 266215609
     'docker/build-push-action@v7.4.0':
@@ -310,9 +310,9 @@ dependencies:
         commit: 'sha1-bf82d13b9b10051d224345ab9184f5ede0a94289'
         owner_id: 127101480
         repo_id: 620901378
-    'googleapis/release-please-action@v5.0.0':
-        ref: 'v5.0.0'
-        commit: 'sha1-45996ed1f6d02564a971a2fa1b5860e934307cf7'
+    'googleapis/release-please-action@v5.0.1':
+        ref: 'v5.0.1'
+        commit: 'sha1-21a2b05a5faf3c5fea4996318c611f7d506ce848'
         owner_id: 16785467
         repo_id: 262236530
     'oras-project/setup-oras@v2.0.4':
@@ -330,9 +330,9 @@ dependencies:
         commit: 'sha1-1b9a80c056b620d92cedb9d9b5a223409c68ddfa'
         owner_id: 18365890
         repo_id: 193685475
-    'renovatebot/github-action@v48.0.1':
-        ref: 'v48.0.1'
-        commit: 'sha1-6ade2f452bcca36cb9f578a9ca21cb1f16894fa5'
+    'renovatebot/github-action@v48.0.2':
+        ref: 'v48.0.2'
+        commit: 'sha1-0f8f1d776438c9c3eac685549bef128e74fc332d'
         owner_id: 38656520
         repo_id: 252754603
     'sigstore/cosign-installer@v4.1.4':
