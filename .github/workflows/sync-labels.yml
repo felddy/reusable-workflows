@@ -6,11 +6,15 @@ name: Sync Labels
 # consumers' trigger-only stubs — both paths run this same file.
 #
 # Label definitions are centralized in this repository's
-# .github/labels.yml. A caller's own .github/labels.yml, if present, is
-# merged over the central set (last writer wins by label name), so a
-# consumer may add repo-specific labels or override colors without
-# forking the whole list. This repository's own run merges the central
-# file with itself, which exercises the same code path consumers use.
+# .github/labels.yml. The labeler reads them through the GitHub API
+# from this repository's default branch, and reads a caller's own
+# .github/labels.yml, if committed at the triggering ref, as an
+# overlay: an entry with the same name overrides only the fields it
+# supplies, and new names add repo-specific labels. Any other name
+# collision, including case-only differences and from_name renames,
+# fails the run before changing labels. This repository's own run
+# overlays the central file with itself, which exercises the same
+# code path consumers use.
 
 on: # yamllint disable-line rule:truthy
   push:
@@ -21,15 +25,6 @@ on: # yamllint disable-line rule:truthy
       - .github/workflows/sync-labels.yml
   workflow_dispatch:
   workflow_call:
-    inputs:
-      central-ref:
-        default: v5
-        description: >
-          Ref of felddy/reusable-workflows to read the central label
-          definitions from. Callers pinning this workflow to an exact
-          ref should pass the same ref here.
-        required: false
-        type: string
 
 # Permissions are set at the job level; default to none at workflow level.
 permissions: {}
@@ -38,7 +33,7 @@ jobs:
   labeler:
     runs-on: ubuntu-latest
     permissions:
-      contents: read # for actions/checkout to fetch code
+      contents: read # for crazy-max/ghaction-github-labeler to read label configuration through the GitHub API
       issues: write # for crazy-max/ghaction-github-labeler to create, rename, update and delete label
     steps:
       - name: Harden Runner
@@ -49,42 +44,26 @@ jobs:
             api.github.com:443
             github.com:443
 
-      - name: Checkout central label definitions
-        uses: actions/checkout@v7.0.1
-        with:
-          repository: felddy/reusable-workflows
-          # Consumers read the central definitions at central-ref (its
-          # default rides the same floating v5 tag they call); this
-          # repository's own runs have no call inputs and fall back to
-          # the triggering commit.
-          ref: ${{ inputs.central-ref || github.sha }}
-          path: central
-          persist-credentials: false
-
-      - name: Checkout caller labels overlay
-        uses: actions/checkout@v7.0.1
-        with:
-          path: caller
-          persist-credentials: false
-
-      - name: Merge central labels with caller overlay
+      - name: Detect caller labels overlay
+        id: overlay
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # The labeler reads `files` through the GitHub API at the
+        # triggering commit; naming a missing file fails the run, and
+        # an empty value behaves as if the input were omitted.
         run: |
-          if [[ -f caller/.github/labels.yml ]]; then
-            # Concatenate and keep the last definition of each name, so
-            # caller entries override central ones.
-            yq eval-all \
-              '. as $item ireduce ([]; . + $item) | group_by(.name) | map(.[-1]) | sort_by(.name)' \
-              central/.github/labels.yml caller/.github/labels.yml > merged-labels.yml
+          if gh api "repos/${GITHUB_REPOSITORY}/contents/.github/labels.yml?ref=${GITHUB_SHA}" --jq .path > /dev/null 2>&1; then
+            echo "files=.github/labels.yml" >> "$GITHUB_OUTPUT"
           else
-            cp central/.github/labels.yml merged-labels.yml
+            echo "files=" >> "$GITHUB_OUTPUT"
           fi
-          echo "::group::Merged label definitions"
-          cat merged-labels.yml
-          echo "::endgroup::"
 
       - name: Sync repository labels
-        uses: crazy-max/ghaction-github-labeler@v6.0.0
+        uses: crazy-max/ghaction-github-labeler@v7.0.0
         with:
-          yaml-file: merged-labels.yml
+          # Central definitions are read from this repository's default
+          # branch; the action offers no ref selection for defaults.
+          defaults: felddy/reusable-workflows:.github/labels.yml
+          files: ${{ steps.overlay.outputs.files }}
           # Apply only on the default branch; any other ref dry-runs.
           dry-run: ${{ github.ref_name == github.event.repository.default_branch && 'false' || 'true' }}

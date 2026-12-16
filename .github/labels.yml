@@ -2,9 +2,12 @@
 ## more info https://github.com/crazy-max/ghaction-github-labeler
 ##
 ## Central label definitions for every repository calling
-## sync-labels.yml. A caller's own .github/labels.yml is merged over
-## this set (last writer wins by name). The labeler deletes labels that
-## are not listed, so labels other tooling depends on must appear here.
+## sync-labels.yml, read from this repository's default branch. A
+## caller's own .github/labels.yml entry with an exactly matching name
+## overrides only the fields it supplies; any other name collision,
+## including case-only differences, fails the caller's sync. The
+## labeler deletes labels that are not listed, so labels other tooling
+## depends on must appear here.
 - name: "ansible :scroll:"
   color: e60000
   description: ""
