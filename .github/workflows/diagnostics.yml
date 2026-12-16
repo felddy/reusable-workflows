@@ -28,7 +28,7 @@ jobs:
             www.githubstatus.com:443
 
       - name: Check GitHub Status
-        uses: crazy-max/ghaction-github-status@v5.0.0
+        uses: crazy-max/ghaction-github-status@v5.1.0
         with:
           overall_threshold: major
           packages_threshold: major_outage
