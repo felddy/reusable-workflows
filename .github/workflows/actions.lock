@@ -114,8 +114,7 @@ workflows:
         - 'actions/stale@v11.0.0'
         - 'step-security/harden-runner@v2.24.0'
     '.github/workflows/sync-labels.yml':
-        - 'actions/checkout@v7.0.1'
-        - 'crazy-max/ghaction-github-labeler@v6.0.0'
+        - 'crazy-max/ghaction-github-labeler@v7.0.0'
         - 'step-security/harden-runner@v2.24.0'
 dependencies:
     'actions/attest-build-provenance@v4.2.2':
@@ -260,9 +259,9 @@ dependencies:
         repo_id: 286865579
         uses:
             - 'actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3'
-    'crazy-max/ghaction-github-labeler@v6.0.0':
-        ref: 'v6.0.0'
-        commit: 'sha1-548a7c3603594ec17c819e1239f281a3b801ab4d'
+    'crazy-max/ghaction-github-labeler@v7.0.0':
+        ref: 'v7.0.0'
+        commit: 'sha1-092cfbf23c7572d3b5d55be3d667ede3df412e52'
         owner_id: 1951866
         repo_id: 216050313
     'crazy-max/ghaction-github-status@v4':
