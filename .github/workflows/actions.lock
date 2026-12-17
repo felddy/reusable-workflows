@@ -12,7 +12,7 @@ workflows:
     '.github/workflows/codeql-analysis.yml':
         - 'actions/checkout@v7.0.1'
         - 'cisagov/action-job-preamble@v1.2.0'
-        - 'github/codeql-action@v4.39.5'
+        - 'github/codeql-action@v4.39.6'
     '.github/workflows/common-lint.yml':
         - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
@@ -29,7 +29,7 @@ workflows:
         - 'docker/login-action@v4.8.0'
         - 'docker/setup-buildx-action@v4.4.1'
         - 'docker/setup-qemu-action@v4.4.0'
-        - 'github/codeql-action@v4.39.5'
+        - 'github/codeql-action@v4.39.6'
         - 'oras-project/setup-oras@v2.0.4'
         - 'sigstore/cosign-installer@v4.1.4'
         - 'step-security/harden-runner@v2.24.0'
@@ -53,7 +53,7 @@ workflows:
         - 'actions/attest@v4.2.2'
         - 'actions/checkout@v7.0.1'
         - 'docker/login-action@v4.8.0'
-        - 'github/codeql-action@v4.39.5'
+        - 'github/codeql-action@v4.39.6'
         - 'sigstore/cosign-installer@v4.1.4'
         - 'step-security/harden-runner@v2.24.0'
     '.github/workflows/container-retag.yml':
@@ -94,7 +94,7 @@ workflows:
         - 'astral-sh/setup-uv@v10.4.2'
         - 'step-security/harden-runner@v2.24.0'
     '.github/workflows/release-please.yml':
-        - 'googleapis/release-please-action@v5.0.1'
+        - 'googleapis/release-please-action@v5.0.2'
         - 'step-security/harden-runner@v2.24.0'
     '.github/workflows/render-docs.yml':
         - 'actions/checkout@v7.0.1'
@@ -107,7 +107,7 @@ workflows:
     '.github/workflows/scorecards.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/upload-artifact@v7.0.2'
-        - 'github/codeql-action@v4.39.5'
+        - 'github/codeql-action@v4.39.6'
         - 'ossf/scorecard-action@v2.6.0'
         - 'step-security/harden-runner@v2.24.0'
     '.github/workflows/stale-issues.yml':
@@ -299,9 +299,9 @@ dependencies:
         commit: 'sha1-99012661954931238ded8c8b007157a8430204e1'
         owner_id: 5429470
         repo_id: 288487894
-    'github/codeql-action@v4.39.5':
-        ref: 'v4.39.5'
-        commit: 'sha1-915412ff23e8b7659517e607487dbeae018f2934'
+    'github/codeql-action@v4.39.6':
+        ref: 'v4.39.6'
+        commit: 'sha1-819595899d1cfe1cc8699600736abce75d59edb3'
         owner_id: 9919
         repo_id: 259445878
     'githubsecuritylab/actions-permissions@v1':
@@ -309,9 +309,9 @@ dependencies:
         commit: 'sha1-bf82d13b9b10051d224345ab9184f5ede0a94289'
         owner_id: 127101480
         repo_id: 620901378
-    'googleapis/release-please-action@v5.0.1':
-        ref: 'v5.0.1'
-        commit: 'sha1-21a2b05a5faf3c5fea4996318c611f7d506ce848'
+    'googleapis/release-please-action@v5.0.2':
+        ref: 'v5.0.2'
+        commit: 'sha1-668c1de704f17c706ec89857d41bc761a4835d9a'
         owner_id: 16785467
         repo_id: 262236530
     'oras-project/setup-oras@v2.0.4':
