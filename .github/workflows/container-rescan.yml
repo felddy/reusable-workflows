@@ -268,6 +268,108 @@ jobs:
           fi
           grype "${ARGS[@]}" sbom:sbom.spdx.json
 
+      - name: Diff against previous rescan
+        # Reporting only — a diff problem must never fail the rescan.
+        continue-on-error: true
+        run: |
+          # The refresh step below pushes a new vulnerability attestation
+          # NEXT TO the existing ones, so the most recent Grype attestation
+          # on the digest right now is the previous scan's verdict.
+          # Build-time Trivy attestations share the predicate type but not
+          # the schema; a cross-scanner diff reports scanner disagreement,
+          # not change, so only Grype baselines are compared.
+          cosign download attestation \
+            --predicate-type "${PREDICATE_TYPE_VULN}" \
+            "${IMAGE_REF}" > vuln-bundles.jsonl 2>/dev/null || true
+
+          jq -c '
+            try ((.dsseEnvelope.payload // .payload) | @base64d | fromjson
+                 | .predicate) catch empty
+            | select(type == "object" and has("matches"))' \
+            vuln-bundles.jsonl 2>/dev/null \
+            | jq -s 'sort_by(.descriptor.timestamp // "") | last // empty' \
+            > prev-scan.json
+
+          if ! jq -e 'has("matches")' prev-scan.json > /dev/null 2>&1; then
+            echo "No previous Grype attestation on ${IMAGE_REF}; skipping change diff."
+            exit 0
+          fi
+          BASELINE_TS=$(jq -r '.descriptor.timestamp // "unknown time"' prev-scan.json)
+
+          # Renderers shared with container-vuln-diff.yml (kept verbatim).
+          summarize() {
+            jq '[.matches[] | {
+                  id: .vulnerability.id,
+                  severity: (.vulnerability.severity // "Unknown"),
+                  url: (.vulnerability.dataSource // ""),
+                  pkg: .artifact.name}]
+                | group_by(.id)
+                | map({id: .[0].id,
+                       severity: .[0].severity,
+                       url: .[0].url,
+                       pkgs: ([.[].pkg] | unique)})' "$1"
+          }
+          render_list() {
+            jq -r '
+              def rank:
+                {"Critical": 0, "High": 1, "Medium": 2,
+                 "Low": 3, "Negligible": 4}[.severity] // 5;
+              def dot:
+                {"Critical": "🔴", "High": "🟠", "Medium": "🟡",
+                 "Low": "🔵", "Negligible": "⚪"}[.severity] // "⚪";
+              sort_by([rank, .id]) as $all
+              | ($all[0:50][]
+                 | "- " + dot + " "
+                   + (if .url != "" then "[" + .id + "](" + .url + ")"
+                      else .id end)
+                   + " (" + .severity + ") — " + (.pkgs | join(", "))),
+                (if ($all | length) > 50
+                 then "- …and " + (($all | length) - 50 | tostring) + " more"
+                 else empty end)' <<<"$1"
+          }
+          rollup() {
+            jq -r '
+              ["Critical", "High", "Medium",
+               "Low", "Negligible", "Unknown"] as $order
+              | group_by(.severity)
+              | map({sev: .[0].severity, n: length})
+              | sort_by(.sev as $s | ($order | index($s)) // 99)
+              | map("\(.n) \(.sev)")
+              | join(" · ")' <<<"$1"
+          }
+
+          OLD_FINDINGS=$(summarize prev-scan.json)
+          NEW_FINDINGS=$(summarize rescan.json)
+          NEW_ONES=$(jq -n \
+            --argjson old "${OLD_FINDINGS}" --argjson new "${NEW_FINDINGS}" \
+            '($old | map(.id)) as $ids
+             | $new | map(select(.id as $i | $ids | index($i) | not))')
+          CLEARED=$(jq -n \
+            --argjson old "${OLD_FINDINGS}" --argjson new "${NEW_FINDINGS}" \
+            '($new | map(.id)) as $ids
+             | $old | map(select(.id as $i | $ids | index($i) | not))')
+          NEW_COUNT=$(jq 'length' <<<"${NEW_ONES}")
+          CLEARED_COUNT=$(jq 'length' <<<"${CLEARED}")
+
+          {
+            if [[ "${NEW_COUNT}" -eq 0 && "${CLEARED_COUNT}" -eq 0 ]]; then
+              echo "**Changes since last scan** (baseline ${BASELINE_TS}): none."
+            else
+              echo "**Changes since last scan** — baseline ${BASELINE_TS}"
+              if [[ "${NEW_COUNT}" -gt 0 ]]; then
+                printf '%s\n' "" \
+                  "**⚠️ New findings (${NEW_COUNT})** — $(rollup "${NEW_ONES}")" ""
+                render_list "${NEW_ONES}"
+              fi
+              if [[ "${CLEARED_COUNT}" -gt 0 ]]; then
+                printf '%s\n' "" \
+                  "**🟢 Cleared (${CLEARED_COUNT})** — $(rollup "${CLEARED}")" ""
+                render_list "${CLEARED}"
+              fi
+            fi
+          } > changes.md
+          cat changes.md
+
       - name: Upload SARIF to GitHub Security
         if: inputs.upload-scan-results
         uses: github/codeql-action/upload-sarif@v4.39.6
@@ -302,7 +404,14 @@ jobs:
           PLATFORM: ${{ matrix.platform }}
           GATE_OUTCOME: ${{ steps.scan-gate.outcome }}
         run: |
-          echo "## Rescan: \`${TAG}\` ${PLATFORM}" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "**Image:** \`${IMAGE_REF}\`" >> $GITHUB_STEP_SUMMARY
-          echo "**Severity gate:** \`${GATE_OUTCOME}\`" >> $GITHUB_STEP_SUMMARY
+          {
+            echo "## Rescan: \`${TAG}\` ${PLATFORM}"
+            echo ""
+            # Lead with what changed since the previous scan.
+            if [[ -s changes.md ]]; then
+              cat changes.md
+              echo ""
+            fi
+            echo "**Image:** \`${IMAGE_REF}\`"
+            echo "**Severity gate:** \`${GATE_OUTCOME}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
