@@ -16,13 +16,6 @@ name: Container Rescan Workflow
 # Permissions are set at the job level; default to none at workflow level.
 permissions: {}
 
-# Tool Versions - Update these to bump tool versions across the workflow
-env:
-  # renovate: datasource=github-releases depName=google/go-containerregistry
-  CRANE_VERSION: v0.22.1
-  # renovate: datasource=github-releases depName=anchore/grype
-  GRYPE_VERSION: v0.124.0
-
 on: # yamllint disable-line rule:truthy
   workflow_call:
     inputs:
@@ -104,10 +97,9 @@ jobs:
           password: ${{ secrets.private-package-token || secrets.GITHUB_TOKEN }}
 
       - name: Install crane
-        run: |
-          curl -sSL "https://github.com/google/go-containerregistry/releases/download/${CRANE_VERSION}/go-containerregistry_Linux_x86_64.tar.gz" \
-            | tar -xz -C /usr/local/bin crane
-          crane version
+        uses: $/.github/actions/setup-tools
+        with:
+          crane: "true"
 
       - name: Resolve platform digests
         id: resolve
@@ -195,10 +187,9 @@ jobs:
         uses: sigstore/cosign-installer@v4.1.4
 
       - name: Install Grype
-        run: |
-          curl -sSL "https://github.com/anchore/grype/releases/download/${GRYPE_VERSION}/grype_${GRYPE_VERSION#v}_linux_amd64.tar.gz" \
-            | tar -xz -C /usr/local/bin grype
-          grype version
+        uses: $/.github/actions/setup-tools
+        with:
+          grype: "true"
 
       - name: Derive slugs
         id: slugs

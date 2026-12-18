@@ -7,11 +7,6 @@ name: Container Build Workflow
 # Permissions are set at the job level; default to none at workflow level.
 permissions: {}
 
-# Tool Versions - Update these to bump tool versions across the workflow
-env:
-  # renovate: datasource=github-releases depName=google/go-containerregistry
-  CRANE_VERSION: v0.22.1
-
 on: # yamllint disable-line rule:truthy
   workflow_call:
     inputs:

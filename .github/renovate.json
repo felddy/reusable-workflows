@@ -5,7 +5,8 @@
       "customType": "regex",
       "description": "Track any version pin annotated with a `# renovate:` comment on the preceding line",
       "managerFilePatterns": [
-        "/^\\.github\\/workflows\\/.+\\.ya?ml$/"
+        "/^\\.github\\/workflows\\/.+\\.ya?ml$/",
+        "/^\\.github\\/actions\\/.+\\.ya?ml$/"
       ],
       "matchStrings": [
         "# renovate: datasource=(?<datasource>[a-z-.]+?) depName=(?<depName>[^\\s]+?)(?: versioning=(?<versioning>[^\\s]+?))?\\n\\s*[^:\\n]+:\\s*\"?(?<currentValue>[^\\s\"']+?)\"?\\n"
