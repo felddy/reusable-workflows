@@ -8,11 +8,6 @@ name: Container Publish Manifest Workflow
 # Permissions are set at the job level; default to none at workflow level.
 permissions: {}
 
-# Tool Versions - Keep in sync with container-build.yml
-env:
-  # renovate: datasource=github-releases depName=google/go-containerregistry
-  CRANE_VERSION: v0.22.1
-
 on: # yamllint disable-line rule:truthy
   workflow_call:
     inputs:
@@ -180,11 +175,9 @@ jobs:
           password: ${{ secrets.private-package-token || secrets.GITHUB_TOKEN }}
 
       - name: Install crane
-        run: |
-          CRANE_VERSION="${{ env.CRANE_VERSION }}"
-          curl -sSL "https://github.com/google/go-containerregistry/releases/download/${CRANE_VERSION}/go-containerregistry_Linux_x86_64.tar.gz" \
-            | tar -xz -C /usr/local/bin crane
-          crane version
+        uses: $/.github/actions/setup-tools
+        with:
+          crane: "true"
 
       - name: Create and push multi-arch manifest
         id: create-manifest

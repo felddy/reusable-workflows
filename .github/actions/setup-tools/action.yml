@@ -1,0 +1,45 @@
+---
+name: Setup tools
+description: >
+  Install the pinned registry and scanner tools the container workflows
+  share. Each tool is opt-in, and its version is pinned here — the one
+  place Renovate updates it — so every workflow runs the same release.
+  Reference it from this repository's workflows as
+  `uses: $/.github/actions/setup-tools` — the self-repository reference
+  resolves to the running workflow's own commit, cross-repo callers
+  included, with no checkout.
+
+inputs:
+  crane:
+    description: Install crane (set "true" to enable)
+    required: false
+    default: "false"
+  grype:
+    description: Install Grype (set "true" to enable)
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - name: Install crane
+      if: inputs.crane == 'true'
+      shell: bash
+      env:
+        # renovate: datasource=github-releases depName=google/go-containerregistry
+        CRANE_VERSION: v0.22.1
+      run: |
+        curl -sSL "https://github.com/google/go-containerregistry/releases/download/${CRANE_VERSION}/go-containerregistry_Linux_x86_64.tar.gz" \
+          | tar -xz -C /usr/local/bin crane
+        crane version
+
+    - name: Install Grype
+      if: inputs.grype == 'true'
+      shell: bash
+      env:
+        # renovate: datasource=github-releases depName=anchore/grype
+        GRYPE_VERSION: v0.124.0
+      run: |
+        curl -sSL "https://github.com/anchore/grype/releases/download/${GRYPE_VERSION}/grype_${GRYPE_VERSION#v}_linux_amd64.tar.gz" \
+          | tar -xz -C /usr/local/bin grype
+        grype version
