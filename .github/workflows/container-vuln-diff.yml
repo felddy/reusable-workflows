@@ -1,0 +1,401 @@
+---
+name: Container Vulnerability Diff Workflow
+
+# This reusable workflow records which fixable vulnerabilities a release
+# remediated — and which it introduced — relative to the previous release
+# of the same image, as a marked section in the release notes.
+#
+# Both releases' SBOM attestations are downloaded from the registry and
+# scanned with a single Grype installation, so one vulnerability database
+# snapshot judges both sides: every difference reflects a real image
+# change, never database drift between scan times. No image is pulled or
+# rebuilt.
+#
+# The baseline digest is read from the previous release's notes, where the
+# pipeline records every published digest (record-release-digest in
+# container-pipeline.yml). First releases, and baselines predating digest
+# recording or SBOM attestation, skip cleanly with a notice.
+#
+# Scan policy mirrors container-rescan.yml: --only-fixed with optional
+# OpenVEX suppression, so the diff covers the same findings the pipeline
+# gates on. Public images only: release notes are public.
+
+# Permissions are set at the job level; default to none at workflow level.
+permissions: {}
+
+# Tool Versions - Update these to bump tool versions across the workflow
+env:
+  # renovate: datasource=github-releases depName=google/go-containerregistry
+  CRANE_VERSION: v0.22.1
+  # renovate: datasource=github-releases depName=anchore/grype
+  GRYPE_VERSION: v0.124.0
+
+on: # yamllint disable-line rule:truthy
+  workflow_call:
+    inputs:
+      image-name:
+        description: Container image name without registry (e.g. owner/image)
+        required: true
+        type: string
+
+      image-digest:
+        description: >
+          Multi-arch index digest of the newly published image (sha256:...).
+        required: true
+        type: string
+
+      release-tag:
+        description: Tag of the release whose notes receive the diff section
+        required: true
+        type: string
+
+      vex-file:
+        description: >
+          Path to an OpenVEX document in the caller repository; passed to
+          Grype so known-not-exploitable findings are suppressed on both
+          sides of the diff.
+        required: false
+        type: string
+        default: ""
+
+jobs:
+  diff:
+    name: Diff vulnerabilities against previous release
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: write
+      packages: read
+
+    env:
+      PREDICATE_TYPE_SBOM: https://spdx.dev/Document/v2.3
+      IMAGE_NAME: ${{ inputs.image-name }}
+
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@v2.24.0
+        with:
+          disable-sudo: true
+          egress-policy: audit
+
+      # The checkout provides the caller's scan-policy file: the VEX
+      # document named by vex-file — keeping diff verdicts consistent with
+      # build-time and rescan scans.
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Log in to container registry
+        uses: docker/login-action@v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install crane
+        run: |
+          curl -sSL "https://github.com/google/go-containerregistry/releases/download/${CRANE_VERSION}/go-containerregistry_Linux_x86_64.tar.gz" \
+            | tar -xz -C /usr/local/bin crane
+          crane version
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@v4.1.4
+
+      - name: Install Grype
+        run: |
+          curl -sSL "https://github.com/anchore/grype/releases/download/${GRYPE_VERSION}/grype_${GRYPE_VERSION#v}_linux_amd64.tar.gz" \
+            | tar -xz -C /usr/local/bin grype
+          grype version
+
+      - name: Locate baseline release digest
+        id: baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release-tag }}
+        run: |
+          MARKER_START="<!-- container-digest:${IMAGE_NAME} -->"
+          MARKER_END="<!-- /container-digest:${IMAGE_NAME} -->"
+
+          CURRENT_CREATED=$(gh api \
+            "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}" \
+            --jq '.created_at')
+
+          # The baseline is the most recent earlier release — prerelease or
+          # not — that records a digest for this image: the last published
+          # state of the image, whatever channel shipped it. One page of
+          # 100 releases suffices: digests are recorded on every release,
+          # so when none of the newest 100 qualifies, none will.
+          BASELINE_JSON=$(gh api \
+            "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            | jq --arg tag "${RELEASE_TAG}" \
+                 --arg created "${CURRENT_CREATED}" \
+                 --arg start "${MARKER_START}" '
+              map(select((.draft or .tag_name == $tag) | not)
+                  | select(.created_at < $created)
+                  | select(.body // "" | contains($start)))
+              | sort_by(.created_at)
+              | last // empty')
+
+          if [[ -z "${BASELINE_JSON}" ]]; then
+            echo "No earlier release records a digest for ${IMAGE_NAME};" \
+              "nothing to diff against. Skipping."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          BASELINE_TAG=$(jq -r '.tag_name' <<<"${BASELINE_JSON}")
+          # tr: web edits can introduce CRLF line endings in release bodies
+          BASELINE_DIGEST=$(jq -r '.body' <<<"${BASELINE_JSON}" \
+            | tr -d '\r' \
+            | awk -v s="${MARKER_START}" -v e="${MARKER_END}" '
+                $0 == s {found=1; next}
+                $0 == e {found=0}
+                found {print}' \
+            | grep -oE 'sha256:[0-9a-f]{64}' | head -n1 || true)
+
+          if [[ -z "${BASELINE_DIGEST}" ]]; then
+            echo "::warning::Release ${BASELINE_TAG} carries the digest marker for ${IMAGE_NAME} but no digest parsed; skipping vulnerability diff."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "Baseline: ${BASELINE_TAG} @ ${BASELINE_DIGEST}"
+          echo "tag=${BASELINE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "digest=${BASELINE_DIGEST}" >> "$GITHUB_OUTPUT"
+
+      - name: Scan both releases and diff findings
+        id: diff
+        if: steps.baseline.outputs.skip != 'true'
+        env:
+          BASELINE_TAG: ${{ steps.baseline.outputs.tag }}
+          BASELINE_DIGEST: ${{ steps.baseline.outputs.digest }}
+          NEW_DIGEST: ${{ inputs.image-digest }}
+          VEX_FILE: ${{ inputs.vex-file }}
+        run: |
+          # Resolve one platform present in both indexes — linux/amd64
+          # where available — and diff that platform's SBOMs. OS-level
+          # remediations (base-image rebuilds) apply across platforms, so
+          # one representative platform keeps the section readable.
+          resolve() {
+            crane manifest "ghcr.io/${IMAGE_NAME}@$1" | jq -r '
+              .manifests[]?
+              | select(.platform.os != null and .platform.os != "unknown")
+              | (.platform.os + "/" + .platform.architecture
+                 + (if .platform.variant then "/" + .platform.variant
+                    else "" end))
+                + " " + .digest'
+          }
+          OLD_LIST=$(resolve "${BASELINE_DIGEST}")
+          NEW_LIST=$(resolve "${NEW_DIGEST}")
+
+          PLATFORM=""
+          if grep -q '^linux/amd64 ' <<<"${OLD_LIST}" \
+            && grep -q '^linux/amd64 ' <<<"${NEW_LIST}"; then
+            PLATFORM="linux/amd64"
+          else
+            while read -r candidate _; do
+              if grep -q "^${candidate} " <<<"${NEW_LIST}"; then
+                PLATFORM="${candidate}"
+                break
+              fi
+            done <<<"${OLD_LIST}"
+          fi
+          if [[ -z "${PLATFORM}" ]]; then
+            echo "::warning::No platform is common to ${BASELINE_TAG} and this release; skipping vulnerability diff."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          OLD_PLATFORM_DIGEST=$(awk -v p="${PLATFORM}" \
+            '$1 == p {print $2; exit}' <<<"${OLD_LIST}")
+          NEW_PLATFORM_DIGEST=$(awk -v p="${PLATFORM}" \
+            '$1 == p {print $2; exit}' <<<"${NEW_LIST}")
+          echo "Diffing ${PLATFORM}: ${OLD_PLATFORM_DIGEST} -> ${NEW_PLATFORM_DIGEST}"
+
+          # SBOMs were attested per platform at build time; scanning them
+          # avoids pulling either image. Bundle format notes are in
+          # container-rescan.yml.
+          fetch_sbom() {
+            cosign download attestation \
+              --predicate-type "${PREDICATE_TYPE_SBOM}" \
+              "ghcr.io/${IMAGE_NAME}@$1" \
+              | head -n1 | jq -r '.dsseEnvelope.payload // .payload' \
+              | base64 -d | jq '.predicate' > "$2"
+            jq -e '.spdxVersion' "$2" > /dev/null
+          }
+
+          if ! fetch_sbom "${OLD_PLATFORM_DIGEST}" old-sbom.spdx.json; then
+            echo "::warning::No SBOM attestation for baseline ${BASELINE_TAG} (${PLATFORM}); skipping vulnerability diff."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! fetch_sbom "${NEW_PLATFORM_DIGEST}" new-sbom.spdx.json; then
+            echo "::error::No SBOM attestation for the newly published digest ${NEW_PLATFORM_DIGEST}"
+            exit 1
+          fi
+
+          # One Grype installation scans both SBOMs: same tool, same
+          # database snapshot. --only-fixed and the optional VEX document
+          # mirror the build and rescan policy. No severity gate — this
+          # job reports; the pipeline already gated.
+          SCAN_ARGS=(--only-fixed -o json)
+          if [[ -n "${VEX_FILE}" ]]; then
+            SCAN_ARGS+=(--vex "${VEX_FILE}")
+          fi
+          grype "${SCAN_ARGS[@]}" sbom:old-sbom.spdx.json > old-scan.json
+          grype "${SCAN_ARGS[@]}" sbom:new-sbom.spdx.json > new-scan.json
+
+          # Collapse matches to one entry per vulnerability id, keeping
+          # severity, advisory link, and the affected package names.
+          summarize() {
+            jq '[.matches[] | {
+                  id: .vulnerability.id,
+                  severity: (.vulnerability.severity // "Unknown"),
+                  url: (.vulnerability.dataSource // ""),
+                  pkg: .artifact.name}]
+                | group_by(.id)
+                | map({id: .[0].id,
+                       severity: .[0].severity,
+                       url: .[0].url,
+                       pkgs: ([.[].pkg] | unique)})' "$1"
+          }
+          OLD_FINDINGS=$(summarize old-scan.json)
+          NEW_FINDINGS=$(summarize new-scan.json)
+
+          REMEDIATED=$(jq -n \
+            --argjson old "${OLD_FINDINGS}" --argjson new "${NEW_FINDINGS}" \
+            '($new | map(.id)) as $ids
+             | $old | map(select(.id as $i | $ids | index($i) | not))')
+          INTRODUCED=$(jq -n \
+            --argjson old "${OLD_FINDINGS}" --argjson new "${NEW_FINDINGS}" \
+            '($old | map(.id)) as $ids
+             | $new | map(select(.id as $i | $ids | index($i) | not))')
+          REMEDIATED_COUNT=$(jq 'length' <<<"${REMEDIATED}")
+          INTRODUCED_COUNT=$(jq 'length' <<<"${INTRODUCED}")
+          echo "Remediated: ${REMEDIATED_COUNT}, introduced: ${INTRODUCED_COUNT}"
+
+          # Severity-ranked bullet lists, capped so a stale baseline cannot
+          # overrun the release body (GitHub caps bodies at 125000 chars).
+          # Each line leads with a severity dot (GitHub advisory palette):
+          # the ids align in a column and the sorted list forms color bands.
+          render_list() {
+            jq -r '
+              def rank:
+                {"Critical": 0, "High": 1, "Medium": 2,
+                 "Low": 3, "Negligible": 4}[.severity] // 5;
+              def dot:
+                {"Critical": "🔴", "High": "🟠", "Medium": "🟡",
+                 "Low": "🔵", "Negligible": "⚪"}[.severity] // "⚪";
+              sort_by([rank, .id]) as $all
+              | ($all[0:50][]
+                 | "- " + dot + " "
+                   + (if .url != "" then "[" + .id + "](" + .url + ")"
+                      else .id end)
+                   + " (" + .severity + ") — " + (.pkgs | join(", "))),
+                (if ($all | length) > 50
+                 then "- …and " + (($all | length) - 50 | tostring) + " more"
+                 else empty end)' <<<"$1"
+          }
+
+          # One-line severity census for the list header, rank-ordered:
+          # "1 Critical · 4 High · 10 Medium"
+          rollup() {
+            jq -r '
+              ["Critical", "High", "Medium",
+               "Low", "Negligible", "Unknown"] as $order
+              | group_by(.severity)
+              | map({sev: .[0].severity, n: length})
+              | sort_by(.sev as $s | ($order | index($s)) // 99)
+              | map("\(.n) \(.sev)")
+              | join(" · ")' <<<"$1"
+          }
+
+          MARKER_START="<!-- container-vulns:${IMAGE_NAME} -->"
+          MARKER_END="<!-- /container-vulns:${IMAGE_NAME} -->"
+
+          # Built line-by-line so existing release-note content is never
+          # reindented or otherwise rewritten outside this section.
+          {
+            printf '%s\n' "${MARKER_START}"
+            printf '%s\n' "**Vulnerability changes** \`ghcr.io/${IMAGE_NAME}\` — compared with ${BASELINE_TAG} on \`${PLATFORM}\`, fixable findings only"
+            if [[ "${REMEDIATED_COUNT}" -eq 0 && "${INTRODUCED_COUNT}" -eq 0 ]]; then
+              printf '%s\n' "" "No change."
+            fi
+            if [[ "${REMEDIATED_COUNT}" -gt 0 ]]; then
+              printf '%s\n' "" \
+                "**🟢 Remediated (${REMEDIATED_COUNT})** — $(rollup "${REMEDIATED}")" ""
+              render_list "${REMEDIATED}"
+            fi
+            if [[ "${INTRODUCED_COUNT}" -gt 0 ]]; then
+              printf '%s\n' "" \
+                "**⚠️ Introduced (${INTRODUCED_COUNT})** — $(rollup "${INTRODUCED}")" ""
+              render_list "${INTRODUCED}"
+            fi
+            printf '%s\n' "${MARKER_END}"
+          } > section.md
+
+          cat section.md
+
+      - name: Record vulnerability diff in release notes
+        if: >
+          steps.baseline.outputs.skip != 'true' &&
+          steps.diff.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release-tag }}
+        run: |
+          MARKER_START="<!-- container-vulns:${IMAGE_NAME} -->"
+          MARKER_END="<!-- /container-vulns:${IMAGE_NAME} -->"
+          SECTION=$(cat section.md)
+          # The lead line carries image, baseline, and platform: unique per
+          # flavor, so finding it verbatim proves our write survived.
+          VERIFY_LINE=$(sed -n '2p' section.md)
+
+          # Concurrent flavors patch the same body; same strategy as
+          # record-release-digest in container-pipeline.yml: serialize via
+          # the shared concurrency group, then catch racing stale writes
+          # with a delayed read-back and retry.
+          for attempt in 1 2 3 4 5; do
+            RELEASE_JSON=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}")
+            RELEASE_ID=$(jq -r '.id' <<<"${RELEASE_JSON}")
+            BODY=$(jq -r '.body // ""' <<<"${RELEASE_JSON}")
+
+            # Replace any previous section for this image (idempotent re-runs)
+            CLEANED=$(printf '%s\n' "${BODY}" | awk -v s="${MARKER_START}" -v e="${MARKER_END}" '
+              $0 == s {skip=1; next}
+              $0 == e {skip=0; next}
+              !skip {print}')
+
+            NEW_BODY="${CLEANED}"$'\n\n'"${SECTION}"
+            gh api --method PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \
+              -f body="${NEW_BODY}" > /dev/null
+
+            sleep $((RANDOM % 8 + 5))
+            CURRENT=$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" --jq '.body // ""')
+            if grep -qF "${VERIFY_LINE}" <<<"${CURRENT}"; then
+              echo "Recorded vulnerability diff on release ${RELEASE_TAG}"
+              exit 0
+            fi
+            echo "Lost a concurrent update race (attempt ${attempt}); retrying"
+          done
+          echo "::error::Failed to record the vulnerability diff after 5 attempts"
+          exit 1
+
+      - name: Output diff summary
+        if: always()
+        env:
+          BASELINE_SKIP: ${{ steps.baseline.outputs.skip }}
+          DIFF_SKIP: ${{ steps.diff.outputs.skip }}
+          RELEASE_TAG: ${{ inputs.release-tag }}
+        run: |
+          {
+            echo "## Vulnerability diff: \`${IMAGE_NAME}\` @ ${RELEASE_TAG}"
+            echo ""
+            if [[ "${BASELINE_SKIP}" == "true" || "${DIFF_SKIP}" == "true" ]]; then
+              echo "Skipped: no usable baseline (see the job log)."
+            elif [[ -f section.md ]]; then
+              cat section.md
+            else
+              echo "No section produced (see the job log)."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

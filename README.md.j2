@@ -22,6 +22,7 @@ runs the exact file consumers call.
 | `container-build.yml` | Building block | Build all platforms, push digests, scan, attest |
 | `container-test.yml` | Building block | Pull image from registry by digest and run pytest |
 | `container-publish-manifest.yml` | Building block | Assemble, attest, sign, and verify the manifest |
+| `container-vuln-diff.yml` | Building block | Record the vulnerability diff against the previous release in the release notes |
 | `container-rescan.yml` | Reusable | Rescan published images from attested SBOMs |
 | `container-retag.yml` | Reusable | Reconcile floating tags after release edits |
 | `container-mirror.yml` | Reusable | Mirror image to another registry |
@@ -64,6 +65,7 @@ graph TD
         B --> X["test per platform<br/>(pull by digest)"]
         X --> U["publish manifest<br/>(assemble, attest, sign, verify)"]
         U --> V["record digest on release"]
+        V --> Y["vulnerability diff<br/>vs previous release"]
         U --> W["DockerHub mirror + README<br/>(opt-in, releases only)"]
     end
 ```
@@ -91,7 +93,10 @@ repointed; identical digests are no-ops), attests SLSA provenance and the
 per-platform SBOMs against the index digest, signs with cosign keyless, and
 then **verifies** everything: `gh attestation verify` for provenance and
 SBOM plus `cosign verify` must pass or the pipeline fails. On release
-events the final digest is recorded in the release notes.
+events the final digest is recorded in the release notes, followed by a
+vulnerability diff against the previous release: the attested SBOMs of
+both releases are scanned under a single Grype database snapshot, and the
+remediated and introduced fixable findings are listed.
 
 **Rescan** (scheduled daily) downloads the attested SBOMs of published
 tags, scans them for new CVEs without pulling any image, refreshes the
