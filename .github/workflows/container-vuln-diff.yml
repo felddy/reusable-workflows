@@ -276,20 +276,38 @@ jobs:
 
           # Severity-ranked bullet lists, capped so a stale baseline cannot
           # overrun the release body (GitHub caps bodies at 125000 chars).
+          # Each line leads with a severity dot (GitHub advisory palette):
+          # the ids align in a column and the sorted list forms color bands.
           render_list() {
             jq -r '
               def rank:
                 {"Critical": 0, "High": 1, "Medium": 2,
                  "Low": 3, "Negligible": 4}[.severity] // 5;
+              def dot:
+                {"Critical": "🔴", "High": "🟠", "Medium": "🟡",
+                 "Low": "🔵", "Negligible": "⚪"}[.severity] // "⚪";
               sort_by([rank, .id]) as $all
               | ($all[0:50][]
-                 | "- "
+                 | "- " + dot + " "
                    + (if .url != "" then "[" + .id + "](" + .url + ")"
                       else .id end)
                    + " (" + .severity + ") — " + (.pkgs | join(", "))),
                 (if ($all | length) > 50
                  then "- …and " + (($all | length) - 50 | tostring) + " more"
                  else empty end)' <<<"$1"
+          }
+
+          # One-line severity census for the list header, rank-ordered:
+          # "1 Critical · 4 High · 10 Medium"
+          rollup() {
+            jq -r '
+              ["Critical", "High", "Medium",
+               "Low", "Negligible", "Unknown"] as $order
+              | group_by(.severity)
+              | map({sev: .[0].severity, n: length})
+              | sort_by(.sev as $s | ($order | index($s)) // 99)
+              | map("\(.n) \(.sev)")
+              | join(" · ")' <<<"$1"
           }
 
           MARKER_START="<!-- container-vulns:${IMAGE_NAME} -->"
@@ -304,11 +322,13 @@ jobs:
               printf '%s\n' "" "No change."
             fi
             if [[ "${REMEDIATED_COUNT}" -gt 0 ]]; then
-              printf '%s\n' "" "**🟢 Remediated (${REMEDIATED_COUNT})**" ""
+              printf '%s\n' "" \
+                "**🟢 Remediated (${REMEDIATED_COUNT})** — $(rollup "${REMEDIATED}")" ""
               render_list "${REMEDIATED}"
             fi
             if [[ "${INTRODUCED_COUNT}" -gt 0 ]]; then
-              printf '%s\n' "" "**🔴 Introduced (${INTRODUCED_COUNT})**" ""
+              printf '%s\n' "" \
+                "**⚠️ Introduced (${INTRODUCED_COUNT})** — $(rollup "${INTRODUCED}")" ""
               render_list "${INTRODUCED}"
             fi
             printf '%s\n' "${MARKER_END}"
