@@ -1,0 +1,50 @@
+---
+name: Check attestation support
+description: >
+  Report whether the GitHub attestations API can persist attestations for
+  the current repository. The API does not exist for private repositories
+  owned by a personal account — every actions/attest* step fails hard
+  there, and GitHub's only remedy is making the repository public — so
+  the container workflows condition their attest steps on this action's
+  output. Reference it from this repository's workflows as
+  `uses: $/.github/actions/check-attestation-support` — the
+  self-repository reference resolves to the running workflow's own
+  commit, cross-repo callers included, with no checkout.
+
+outputs:
+  supported:
+    description: >
+      "true" when the attestations API accepts writes for this repository;
+      "false" when it is unavailable (user-owned private repository).
+    value: ${{ steps.check.outputs.supported }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check repository visibility and owner type
+      id: check
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        # A failed lookup falls back to supported=true: the attest step
+        # then fails exactly as it would without this check, instead of a
+        # transient API error silently dropping attestations for a
+        # repository that supports them.
+        if ! INFO=$(gh api "repos/${GITHUB_REPOSITORY}" \
+          --jq '[.visibility, .owner.type] | @tsv'); then
+          echo "::warning::Could not read repository visibility;" \
+            "assuming attestations are supported"
+          echo "supported=true" >> "${GITHUB_OUTPUT}"
+          exit 0
+        fi
+        IFS=$'\t' read -r VISIBILITY OWNER_TYPE <<<"${INFO}"
+        if [[ "${OWNER_TYPE}" == "User" && "${VISIBILITY}" != "public" ]]; then
+          echo "supported=false" >> "${GITHUB_OUTPUT}"
+          echo "User-owned ${VISIBILITY} repository: the attestations API" \
+            "is unavailable; attest steps will be skipped"
+        else
+          echo "supported=true" >> "${GITHUB_OUTPUT}"
+          echo "Attestations supported" \
+            "(${OWNER_TYPE}-owned ${VISIBILITY} repository)"
+        fi

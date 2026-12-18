@@ -167,6 +167,12 @@ repository and `--signer-repo` stays `felddy/reusable-workflows`: the
 attestations are signed by this reusable workflow (the trusted builder) on
 behalf of the calling repository (the source).
 
+GitHub's attestations API does not exist for private repositories owned
+by a personal account, so on those repositories the pipeline skips the
+attestation steps (and their verification) instead of failing: images are
+still built, scanned, published, and cosign-signed, and only the `cosign
+verify` check above applies.
+
 Builds run on GitHub-hosted runners with provenance generated inside this
 reusable workflow, meeting SLSA v1.0 Build L3 expectations: consumers can
 verify that an image was produced by this workflow, from which commit, and
