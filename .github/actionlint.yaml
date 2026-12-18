@@ -1,0 +1,10 @@
+---
+# actionlint does not yet recognize GitHub's `$/` self-repository action
+# references (uses: $/.github/actions/...), which resolve to the running
+# workflow's repository at the running commit — cross-repo reusable
+# workflow calls included. Ignore only that error until actionlint learns
+# the syntax.
+paths:
+  .github/workflows/**/*.yml:
+    ignore:
+      - specifying action "\$/[^"]*" in invalid format because ref is missing
