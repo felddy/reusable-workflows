@@ -68,6 +68,11 @@ workflows:
         - 'docker/login-action@v4.8.0'
         - 'docker/setup-qemu-action@v4.4.0'
         - 'step-security/harden-runner@v2.24.0'
+    '.github/workflows/container-vuln-diff.yml':
+        - 'actions/checkout@v7.0.1'
+        - 'docker/login-action@v4.8.0'
+        - 'sigstore/cosign-installer@v4.1.4'
+        - 'step-security/harden-runner@v2.24.0'
     '.github/workflows/dependency-review.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/dependency-review-action@v5.0.1'

@@ -115,6 +115,15 @@ on: # yamllint disable-line rule:truthy
         type: string
         default: ""
 
+      vuln-diff-on-release:
+        description: >
+          Record which fixable vulnerabilities the release remediated or
+          introduced, relative to the previous release, in the release
+          notes. Public images only.
+        required: false
+        type: boolean
+        default: true
+
       # Test configuration
       python-version:
         description: Python version for running pytest
@@ -864,6 +873,36 @@ jobs:
           done
           echo "::error::Failed to record the image digest after 5 attempts"
           exit 1
+
+  # The remediation story of a release — which fixable findings the
+  # rebuild cleared, and which arrived — is recorded next to the digest by
+  # diffing SBOM scans of this release and the previous one under a single
+  # vulnerability database snapshot. Needs record-release-digest: the
+  # baseline digest is read from the previous release's notes, this
+  # release's digest section is written first, and the shared concurrency
+  # group keeps the release-body writes serialized.
+  vuln-diff:
+    name: Record vulnerability diff on release
+    needs:
+      - metadata
+      - publish
+      - record-release-digest
+    if: |
+      inputs.vuln-diff-on-release &&
+      github.event_name == 'release' &&
+      needs.metadata.outputs.push == 'true' && !inputs.private
+    concurrency:
+      group: release-digest-${{ github.event.release.tag_name }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      packages: read
+    uses: ./.github/workflows/container-vuln-diff.yml
+    with:
+      image-name: ${{ inputs.image-name }}
+      image-digest: ${{ needs.publish.outputs.image-digest }}
+      release-tag: ${{ github.event.release.tag_name }}
+      vex-file: ${{ inputs.vex-file }}
 
   # DockerHub publication is maintenance-only; flavors opt in explicitly.
   mirror:
