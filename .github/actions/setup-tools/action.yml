@@ -29,7 +29,10 @@ runs:
         # renovate: datasource=github-releases depName=google/go-containerregistry
         CRANE_VERSION: v0.22.1
       run: |
-        curl -sSL "https://github.com/google/go-containerregistry/releases/download/${CRANE_VERSION}/go-containerregistry_Linux_x86_64.tar.gz" \
+        # --retry covers the transient runner connect failures that have
+        # flaked tool downloads before (curl exit 7 reaching github.com).
+        curl -sSL --retry 3 --retry-connrefused \
+          "https://github.com/google/go-containerregistry/releases/download/${CRANE_VERSION}/go-containerregistry_Linux_x86_64.tar.gz" \
           | tar -xz -C /usr/local/bin crane
         crane version
 
@@ -40,6 +43,7 @@ runs:
         # renovate: datasource=github-releases depName=anchore/grype
         GRYPE_VERSION: v0.124.0
       run: |
-        curl -sSL "https://github.com/anchore/grype/releases/download/${GRYPE_VERSION}/grype_${GRYPE_VERSION#v}_linux_amd64.tar.gz" \
+        curl -sSL --retry 3 --retry-connrefused \
+          "https://github.com/anchore/grype/releases/download/${GRYPE_VERSION}/grype_${GRYPE_VERSION#v}_linux_amd64.tar.gz" \
           | tar -xz -C /usr/local/bin grype
         grype version
