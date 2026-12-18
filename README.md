@@ -101,7 +101,9 @@ remediated and introduced fixable findings are listed.
 **Rescan** (scheduled daily) downloads the attested SBOMs of published
 tags, scans them for new CVEs without pulling any image, refreshes the
 vulnerability attestations, and fails above the severity threshold — so
-full rebuilds only happen weekly.
+full rebuilds only happen weekly. Each job's summary opens with the
+changes since the previous Grype attestation: new findings first, then
+cleared ones.
 
 ## Linting ##
 
