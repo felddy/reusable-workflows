@@ -211,6 +211,7 @@ jobs:
           NEW_PLATFORM_DIGEST=$(awk -v p="${PLATFORM}" \
             '$1 == p {print $2; exit}' <<<"${NEW_LIST}")
           echo "Diffing ${PLATFORM}: ${OLD_PLATFORM_DIGEST} -> ${NEW_PLATFORM_DIGEST}"
+          echo "platform=${PLATFORM}" >> "$GITHUB_OUTPUT"
 
           # SBOMs were attested per platform at build time; scanning them
           # avoids pulling either image. Bundle format notes are in
@@ -245,71 +246,30 @@ jobs:
           grype "${SCAN_ARGS[@]}" sbom:old-sbom.spdx.json > old-scan.json
           grype "${SCAN_ARGS[@]}" sbom:new-sbom.spdx.json > new-scan.json
 
-          # Collapse matches to one entry per vulnerability id, keeping
-          # severity, advisory link, and the affected package names.
-          summarize() {
-            jq '[.matches[] | {
-                  id: .vulnerability.id,
-                  severity: (.vulnerability.severity // "Unknown"),
-                  url: (.vulnerability.dataSource // ""),
-                  pkg: .artifact.name}]
-                | group_by(.id)
-                | map({id: .[0].id,
-                       severity: .[0].severity,
-                       url: .[0].url,
-                       pkgs: ([.[].pkg] | unique)})' "$1"
-          }
-          OLD_FINDINGS=$(summarize old-scan.json)
-          NEW_FINDINGS=$(summarize new-scan.json)
+      - name: Render changed findings
+        id: report
+        if: >
+          steps.baseline.outputs.skip != 'true' &&
+          steps.diff.outputs.skip != 'true'
+        uses: $/.github/actions/vuln-report
+        with:
+          baseline-json: old-scan.json
+          current-json: new-scan.json
+          cleared-label: 🟢 Remediated
+          appeared-label: ⚠️ Introduced
+          lead-with: cleared
+          output-file: report.md
 
-          REMEDIATED=$(jq -n \
-            --argjson old "${OLD_FINDINGS}" --argjson new "${NEW_FINDINGS}" \
-            '($new | map(.id)) as $ids
-             | $old | map(select(.id as $i | $ids | index($i) | not))')
-          INTRODUCED=$(jq -n \
-            --argjson old "${OLD_FINDINGS}" --argjson new "${NEW_FINDINGS}" \
-            '($old | map(.id)) as $ids
-             | $new | map(select(.id as $i | $ids | index($i) | not))')
-          REMEDIATED_COUNT=$(jq 'length' <<<"${REMEDIATED}")
-          INTRODUCED_COUNT=$(jq 'length' <<<"${INTRODUCED}")
-          echo "Remediated: ${REMEDIATED_COUNT}, introduced: ${INTRODUCED_COUNT}"
-
-          # Severity-ranked bullet lists, capped so a stale baseline cannot
-          # overrun the release body (GitHub caps bodies at 125000 chars).
-          # Each line leads with a severity dot (GitHub advisory palette):
-          # the ids align in a column and the sorted list forms color bands.
-          render_list() {
-            jq -r '
-              def rank:
-                {"Critical": 0, "High": 1, "Medium": 2,
-                 "Low": 3, "Negligible": 4}[.severity] // 5;
-              def dot:
-                {"Critical": "🔴", "High": "🟠", "Medium": "🟡",
-                 "Low": "🔵", "Negligible": "⚪"}[.severity] // "⚪";
-              sort_by([rank, .id]) as $all
-              | ($all[0:50][]
-                 | "- " + dot + " "
-                   + (if .url != "" then "[" + .id + "](" + .url + ")"
-                      else .id end)
-                   + " (" + .severity + ") — " + (.pkgs | join(", "))),
-                (if ($all | length) > 50
-                 then "- …and " + (($all | length) - 50 | tostring) + " more"
-                 else empty end)' <<<"$1"
-          }
-
-          # One-line severity census for the list header, rank-ordered:
-          # "1 Critical · 4 High · 10 Medium"
-          rollup() {
-            jq -r '
-              ["Critical", "High", "Medium",
-               "Low", "Negligible", "Unknown"] as $order
-              | group_by(.severity)
-              | map({sev: .[0].severity, n: length})
-              | sort_by(.sev as $s | ($order | index($s)) // 99)
-              | map("\(.n) \(.sev)")
-              | join(" · ")' <<<"$1"
-          }
-
+      - name: Assemble release-notes section
+        if: >
+          steps.baseline.outputs.skip != 'true' &&
+          steps.diff.outputs.skip != 'true'
+        env:
+          BASELINE_TAG: ${{ steps.baseline.outputs.tag }}
+          PLATFORM: ${{ steps.diff.outputs.platform }}
+          REMEDIATED_COUNT: ${{ steps.report.outputs.cleared-count }}
+          INTRODUCED_COUNT: ${{ steps.report.outputs.appeared-count }}
+        run: |
           MARKER_START="<!-- container-vulns:${IMAGE_NAME} -->"
           MARKER_END="<!-- /container-vulns:${IMAGE_NAME} -->"
 
@@ -320,16 +280,9 @@ jobs:
             printf '%s\n' "**Vulnerability changes** \`ghcr.io/${IMAGE_NAME}\` — compared with ${BASELINE_TAG} on \`${PLATFORM}\`, fixable findings only"
             if [[ "${REMEDIATED_COUNT}" -eq 0 && "${INTRODUCED_COUNT}" -eq 0 ]]; then
               printf '%s\n' "" "No change."
-            fi
-            if [[ "${REMEDIATED_COUNT}" -gt 0 ]]; then
-              printf '%s\n' "" \
-                "**🟢 Remediated (${REMEDIATED_COUNT})** — $(rollup "${REMEDIATED}")" ""
-              render_list "${REMEDIATED}"
-            fi
-            if [[ "${INTRODUCED_COUNT}" -gt 0 ]]; then
-              printf '%s\n' "" \
-                "**⚠️ Introduced (${INTRODUCED_COUNT})** — $(rollup "${INTRODUCED}")" ""
-              render_list "${INTRODUCED}"
+            else
+              echo ""
+              cat report.md
             fi
             printf '%s\n' "${MARKER_END}"
           } > section.md

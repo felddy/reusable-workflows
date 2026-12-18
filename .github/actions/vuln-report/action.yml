@@ -1,0 +1,159 @@
+---
+name: Vulnerability report
+description: >
+  Diff two Grype scan reports and render the findings that changed as
+  severity-ranked markdown lists: each line leads with a severity dot
+  (GitHub advisory palette) so ids align in a column, and each list's
+  header carries a rank-ordered severity census. The caller supplies the
+  labels and ordering, so the same renderer serves release notes
+  (Remediated/Introduced) and rescan summaries (New findings/Cleared).
+  Reference it from this repository's workflows as
+  `uses: $/.github/actions/vuln-report` — the self-repository reference
+  resolves to the running workflow's own commit, cross-repo callers
+  included, with no checkout.
+
+inputs:
+  baseline-json:
+    description: Path to the baseline Grype JSON report
+    required: true
+  current-json:
+    description: Path to the current Grype JSON report
+    required: true
+  cleared-label:
+    description: >
+      List header for findings present in the baseline but not the
+      current report (e.g. "🟢 Remediated", "🟢 Cleared").
+    required: true
+  appeared-label:
+    description: >
+      List header for findings present in the current report but not the
+      baseline (e.g. "⚠️ Introduced", "⚠️ New findings").
+    required: true
+  lead-with:
+    description: Which list renders first ("cleared" or "appeared")
+    required: false
+    default: cleared
+  output-file:
+    description: >
+      Path to write the rendered markdown blocks to (empty file when
+      nothing changed).
+    required: true
+
+outputs:
+  cleared-count:
+    description: Number of findings in the baseline but not the current report
+    value: ${{ steps.diff.outputs.cleared-count }}
+  appeared-count:
+    description: Number of findings in the current report but not the baseline
+    value: ${{ steps.diff.outputs.appeared-count }}
+
+runs:
+  using: composite
+  steps:
+    - name: Diff and render
+      id: diff
+      shell: bash
+      env:
+        BASELINE_JSON: ${{ inputs.baseline-json }}
+        CURRENT_JSON: ${{ inputs.current-json }}
+        CLEARED_LABEL: ${{ inputs.cleared-label }}
+        APPEARED_LABEL: ${{ inputs.appeared-label }}
+        LEAD_WITH: ${{ inputs.lead-with }}
+        OUTPUT_FILE: ${{ inputs.output-file }}
+      run: |
+        case "${LEAD_WITH}" in
+          cleared|appeared) ;;
+          *)
+            echo "::error::lead-with must be 'cleared' or 'appeared'"
+            exit 1
+            ;;
+        esac
+
+        # Collapse matches to one entry per vulnerability id, keeping
+        # severity, advisory link, and the affected package names.
+        summarize() {
+          jq '[.matches[] | {
+                id: .vulnerability.id,
+                severity: (.vulnerability.severity // "Unknown"),
+                url: (.vulnerability.dataSource // ""),
+                pkg: .artifact.name}]
+              | group_by(.id)
+              | map({id: .[0].id,
+                     severity: .[0].severity,
+                     url: .[0].url,
+                     pkgs: ([.[].pkg] | unique)})' "$1"
+        }
+
+        # Severity-ranked bullet lists, capped so a stale baseline cannot
+        # overrun a release body (GitHub caps bodies at 125000 chars).
+        # Each line leads with a severity dot (GitHub advisory palette):
+        # the ids align in a column and the sorted list forms color bands.
+        render_list() {
+          jq -r '
+            def rank:
+              {"Critical": 0, "High": 1, "Medium": 2,
+               "Low": 3, "Negligible": 4}[.severity] // 5;
+            def dot:
+              {"Critical": "🔴", "High": "🟠", "Medium": "🟡",
+               "Low": "🔵", "Negligible": "⚪"}[.severity] // "⚪";
+            sort_by([rank, .id]) as $all
+            | ($all[0:50][]
+               | "- " + dot + " "
+                 + (if .url != "" then "[" + .id + "](" + .url + ")"
+                    else .id end)
+                 + " (" + .severity + ") — " + (.pkgs | join(", "))),
+              (if ($all | length) > 50
+               then "- …and " + (($all | length) - 50 | tostring) + " more"
+               else empty end)' <<<"$1"
+        }
+
+        # One-line severity census for the list header, rank-ordered:
+        # "1 Critical · 4 High · 10 Medium"
+        rollup() {
+          jq -r '
+            ["Critical", "High", "Medium",
+             "Low", "Negligible", "Unknown"] as $order
+            | group_by(.severity)
+            | map({sev: .[0].severity, n: length})
+            | sort_by(.sev as $s | ($order | index($s)) // 99)
+            | map("\(.n) \(.sev)")
+            | join(" · ")' <<<"$1"
+        }
+
+        OLD_FINDINGS=$(summarize "${BASELINE_JSON}")
+        NEW_FINDINGS=$(summarize "${CURRENT_JSON}")
+        CLEARED=$(jq -n \
+          --argjson old "${OLD_FINDINGS}" --argjson new "${NEW_FINDINGS}" \
+          '($new | map(.id)) as $ids
+           | $old | map(select(.id as $i | $ids | index($i) | not))')
+        APPEARED=$(jq -n \
+          --argjson old "${OLD_FINDINGS}" --argjson new "${NEW_FINDINGS}" \
+          '($old | map(.id)) as $ids
+           | $new | map(select(.id as $i | $ids | index($i) | not))')
+        CLEARED_COUNT=$(jq 'length' <<<"${CLEARED}")
+        APPEARED_COUNT=$(jq 'length' <<<"${APPEARED}")
+        echo "cleared-count=${CLEARED_COUNT}" >> "$GITHUB_OUTPUT"
+        echo "appeared-count=${APPEARED_COUNT}" >> "$GITHUB_OUTPUT"
+        echo "Cleared: ${CLEARED_COUNT}, appeared: ${APPEARED_COUNT}"
+
+        append_block() { # $1 label, $2 findings json, $3 count
+          if [[ "$3" -eq 0 ]]; then
+            return 0
+          fi
+          if [[ -s "${OUTPUT_FILE}" ]]; then
+            echo "" >> "${OUTPUT_FILE}"
+          fi
+          {
+            printf '%s\n' "**$1 ($3)** — $(rollup "$2")" ""
+            render_list "$2"
+          } >> "${OUTPUT_FILE}"
+        }
+
+        : > "${OUTPUT_FILE}"
+        if [[ "${LEAD_WITH}" == "cleared" ]]; then
+          append_block "${CLEARED_LABEL}" "${CLEARED}" "${CLEARED_COUNT}"
+          append_block "${APPEARED_LABEL}" "${APPEARED}" "${APPEARED_COUNT}"
+        else
+          append_block "${APPEARED_LABEL}" "${APPEARED}" "${APPEARED_COUNT}"
+          append_block "${CLEARED_LABEL}" "${CLEARED}" "${CLEARED_COUNT}"
+        fi
