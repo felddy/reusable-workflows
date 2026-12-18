@@ -577,6 +577,15 @@ jobs:
           echo "has_vuln=$(has_pred "${PREDICATE_TYPE_VULN}")" >> "${GITHUB_OUTPUT}"
           echo "has_build_env=$(has_pred "${PREDICATE_TYPE_BUILD_ENV}")" >> "${GITHUB_OUTPUT}"
 
+      # The GitHub attestations API does not exist for private repositories
+      # owned by a personal account; every actions/attest* step fails hard
+      # there. Skip attestation on such repositories — scanning, SBOM
+      # generation, and registry publication are unaffected.
+      - name: Check attestation support
+        id: attestation-support
+        if: inputs.push
+        uses: $/.github/actions/check-attestation-support
+
       - name: Upload digest
         if: inputs.push
         uses: actions/upload-artifact@v7.0.2
@@ -720,7 +729,8 @@ jobs:
 
       - name: Attest vulnerability scan results
         id: attest-vuln-scan
-        if: inputs.push && steps.check-attestations.outputs.has_vuln != 'true'
+        if: inputs.push && steps.check-attestations.outputs.has_vuln != 'true' &&
+          steps.attestation-support.outputs.supported == 'true'
         uses: actions/attest@v4.2.2
         with:
           subject-name: ghcr.io/${{ inputs.image-name }}
@@ -743,7 +753,8 @@ jobs:
           upload-release-assets: false
 
       - name: Attest SBOM
-        if: inputs.push && steps.check-attestations.outputs.has_sbom != 'true'
+        if: inputs.push && steps.check-attestations.outputs.has_sbom != 'true' &&
+          steps.attestation-support.outputs.supported == 'true'
         # actions/attest-sbom is deprecated; actions/attest detects the SPDX
         # format from sbom-path and applies the same predicate type.
         uses: actions/attest@v4.2.2
@@ -779,6 +790,7 @@ jobs:
           CACHE_SCOPE: ${{ steps.cache-scope.outputs.scope }}
           HAS_SBOM: ${{ steps.check-attestations.outputs.has_sbom }}
           HAS_VULN: ${{ steps.check-attestations.outputs.has_vuln }}
+          ATTESTATIONS_SUPPORTED: ${{ steps.attestation-support.outputs.supported }}
           SOURCE_DATE_EPOCH: ${{ inputs.source-date-epoch }}
         run: |
           echo "## Platform Build Complete: ${PLATFORM}" >> $GITHUB_STEP_SUMMARY
@@ -800,6 +812,14 @@ jobs:
               echo "- ✓ SBOM generation (attestation exists)" >> $GITHUB_STEP_SUMMARY
             fi
 
+            echo "" >> $GITHUB_STEP_SUMMARY
+          fi
+
+          if [ "${ATTESTATIONS_SUPPORTED}" = "false" ]; then
+            echo "### ⚠️ GitHub Attestations Skipped" >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "The attestations API is unavailable for user-owned private repositories;" >> $GITHUB_STEP_SUMMARY
+            echo "the SBOM and vulnerability attestation steps were skipped." >> $GITHUB_STEP_SUMMARY
             echo "" >> $GITHUB_STEP_SUMMARY
           fi
 

@@ -79,6 +79,13 @@ on: # yamllint disable-line rule:truthy
         description: Final multi-arch manifest digest (sha256:...)
         value: ${{ jobs.publish.outputs.image-digest }}
 
+      attestations-supported:
+        description: >
+          "false" when GitHub attestations were skipped because the
+          attestations API is unavailable (user-owned private repository);
+          "true" otherwise.
+        value: ${{ jobs.publish.outputs.attestations-supported }}
+
 jobs:
   # Assemble multi-arch manifest from per-platform digests, then attest and sign
   publish:
@@ -97,6 +104,7 @@ jobs:
     outputs:
       image-digest: ${{ steps.manifest-digest.outputs.digest }}
       has-sbom: ${{ steps.check-attestations.outputs.has_sbom }}
+      attestations-supported: ${{ steps.attestation-support.outputs.supported }}
 
     env:
       PREDICATE_TYPE_PROVENANCE: https://slsa.dev/provenance/v1
@@ -343,8 +351,19 @@ jobs:
           echo "has_sbom=${HAS_SBOM}" >> "${GITHUB_OUTPUT}"
           echo "has_build_env=$(has_pred "${PREDICATE_TYPE_BUILD_ENV}")" >> "${GITHUB_OUTPUT}"
 
+      # The GitHub attestations API does not exist for private repositories
+      # owned by a personal account; every actions/attest* step fails hard
+      # there. Skip attestation on such repositories — cosign signing and
+      # tag publication are unaffected.
+      - name: Check attestation support
+        id: attestation-support
+        if: inputs.push
+        uses: $/.github/actions/check-attestation-support
+
       - name: Attest manifest (SLSA provenance)
-        if: inputs.push && steps.check-attestations.outputs.has_provenance != 'true'
+        if: inputs.push &&
+          steps.check-attestations.outputs.has_provenance != 'true' &&
+          steps.attestation-support.outputs.supported == 'true'
         uses: actions/attest-build-provenance@v4.2.2
         with:
           subject-name: ghcr.io/${{ inputs.image-name }}
@@ -352,7 +371,9 @@ jobs:
           push-to-registry: true
 
       - name: Attest manifest (build environment)
-        if: inputs.push && steps.check-attestations.outputs.has_build_env != 'true'
+        if: inputs.push &&
+          steps.check-attestations.outputs.has_build_env != 'true' &&
+          steps.attestation-support.outputs.supported == 'true'
         uses: actions/attest@v4.2.2
         with:
           subject-name: ghcr.io/${{ inputs.image-name }}
@@ -386,12 +407,19 @@ jobs:
           IMAGE_NAME: ${{ inputs.image-name }}
           DIGEST: ${{ steps.manifest-digest.outputs.digest }}
           IMAGE_TAGS: ${{ inputs.image-tags }}
+          ATTESTATIONS_SUPPORTED: ${{ steps.attestation-support.outputs.supported }}
         run: |
           echo "## Manifest Published" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "**Image:** \`ghcr.io/${IMAGE_NAME}\`" >> $GITHUB_STEP_SUMMARY
           echo "**Digest:** \`${DIGEST}\`" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
+
+          if [ "${ATTESTATIONS_SUPPORTED}" = "false" ]; then
+            echo "⚠️ GitHub attestations skipped: the attestations API is unavailable" >> $GITHUB_STEP_SUMMARY
+            echo "for user-owned private repositories." >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+          fi
           echo "### Tags" >> $GITHUB_STEP_SUMMARY
           echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
           echo "${IMAGE_TAGS}" >> $GITHUB_STEP_SUMMARY
@@ -405,7 +433,8 @@ jobs:
     name: Attest SBOM to index (${{ matrix.platform }})
     needs:
       - publish
-    if: inputs.push && needs.publish.outputs.has-sbom != 'true'
+    if: inputs.push && needs.publish.outputs.has-sbom != 'true' &&
+      needs.publish.outputs.attestations-supported == 'true'
     runs-on: ubuntu-latest
 
     strategy:
@@ -503,6 +532,9 @@ jobs:
 
   # Fail the pipeline unless the published image actually verifies: GitHub
   # attestations for provenance and SBOM, and the cosign keyless signature.
+  # Where the attestations API is unavailable (user-owned private
+  # repositories), no attestations were created and only the cosign
+  # signature is verified.
   verify:
     name: Verify attestations and signature
     needs:
@@ -548,6 +580,7 @@ jobs:
       # Build L3 check: provenance from the trusted builder, source pinned
       # to the caller.
       - name: Verify provenance attestation
+        if: needs.publish.outputs.attestations-supported == 'true'
         run: |
           gh attestation verify "oci://${IMAGE_REF}" \
             --repo "${GITHUB_REPOSITORY}" \
@@ -556,6 +589,7 @@ jobs:
           echo "✅ provenance attestation verified"
 
       - name: Verify SBOM attestation
+        if: needs.publish.outputs.attestations-supported == 'true'
         run: |
           gh attestation verify "oci://${IMAGE_REF}" \
             --repo "${GITHUB_REPOSITORY}" \
@@ -577,12 +611,19 @@ jobs:
 
       - name: Output verification summary
         env:
-          HAS_SBOM: ${{ needs.publish.outputs.has-sbom }}
+          ATTESTATIONS_SUPPORTED: ${{ needs.publish.outputs.attestations-supported }}
         run: |
           echo "## Verification Passed ✅" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "**Image:** \`${IMAGE_REF}\`" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
-          echo "- SLSA provenance attestation (GitHub)" >> $GITHUB_STEP_SUMMARY
-          echo "- SPDX SBOM attestation (GitHub)" >> $GITHUB_STEP_SUMMARY
-          echo "- cosign keyless signature (Sigstore)" >> $GITHUB_STEP_SUMMARY
+          if [ "${ATTESTATIONS_SUPPORTED}" = "false" ]; then
+            echo "- cosign keyless signature (Sigstore)" >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "GitHub attestations skipped: the attestations API is unavailable" >> $GITHUB_STEP_SUMMARY
+            echo "for user-owned private repositories." >> $GITHUB_STEP_SUMMARY
+          else
+            echo "- SLSA provenance attestation (GitHub)" >> $GITHUB_STEP_SUMMARY
+            echo "- SPDX SBOM attestation (GitHub)" >> $GITHUB_STEP_SUMMARY
+            echo "- cosign keyless signature (Sigstore)" >> $GITHUB_STEP_SUMMARY
+          fi

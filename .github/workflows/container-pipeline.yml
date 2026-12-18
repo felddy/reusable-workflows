@@ -825,6 +825,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           IMAGE_NAME: ${{ inputs.image-name }}
           DIGEST: ${{ needs.publish.outputs.image-digest }}
+          ATTESTATIONS_SUPPORTED: ${{ needs.publish.outputs.attestations-supported }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           MARKER_START="<!-- container-digest:${IMAGE_NAME} -->"
@@ -832,16 +833,25 @@ jobs:
 
           # Built line-by-line so existing release-note content is never
           # reindented or otherwise rewritten outside this section.
-          SECTION=$(printf '%s\n' \
-            "${MARKER_START}" \
-            "**Container image** \`ghcr.io/${IMAGE_NAME}\`" \
-            "" \
-            '```text' \
-            "ghcr.io/${IMAGE_NAME}@${DIGEST}" \
-            '```' \
-            "" \
-            "Verify: \`gh attestation verify oci://ghcr.io/${IMAGE_NAME}@${DIGEST} --repo ${GITHUB_REPOSITORY} --signer-repo felddy/reusable-workflows\`" \
-            "${MARKER_END}")
+          SECTION_LINES=(
+            "${MARKER_START}"
+            "**Container image** \`ghcr.io/${IMAGE_NAME}\`"
+            ""
+            '```text'
+            "ghcr.io/${IMAGE_NAME}@${DIGEST}"
+            '```'
+          )
+          # No attestations exist to verify when the attestations API is
+          # unavailable (user-owned private repositories); the command
+          # would mislead.
+          if [[ "${ATTESTATIONS_SUPPORTED}" != "false" ]]; then
+            SECTION_LINES+=(
+              ""
+              "Verify: \`gh attestation verify oci://ghcr.io/${IMAGE_NAME}@${DIGEST} --repo ${GITHUB_REPOSITORY} --signer-repo felddy/reusable-workflows\`"
+            )
+          fi
+          SECTION_LINES+=("${MARKER_END}")
+          SECTION=$(printf '%s\n' "${SECTION_LINES[@]}")
 
           # Concurrent flavors patch the same body. The job-level concurrency
           # group serializes up to two flavors; the delayed read-back below
@@ -880,7 +890,9 @@ jobs:
   # vulnerability database snapshot. Needs record-release-digest: the
   # baseline digest is read from the previous release's notes, this
   # release's digest section is written first, and the shared concurrency
-  # group keeps the release-body writes serialized.
+  # group keeps the release-body writes serialized. The diff reads the
+  # SBOM attestations of both releases, so it is skipped where the
+  # attestations API is unavailable and none were created.
   vuln-diff:
     name: Record vulnerability diff on release
     needs:
@@ -890,7 +902,8 @@ jobs:
     if: |
       inputs.vuln-diff-on-release &&
       github.event_name == 'release' &&
-      needs.metadata.outputs.push == 'true' && !inputs.private
+      needs.metadata.outputs.push == 'true' && !inputs.private &&
+      needs.publish.outputs.attestations-supported == 'true'
     concurrency:
       group: release-digest-${{ github.event.release.tag_name }}
       cancel-in-progress: false
