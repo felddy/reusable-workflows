@@ -1,0 +1,97 @@
+---
+name: Container Vulnerability Backfill Workflow
+
+# One-shot maintenance: retroactively record container-digest and
+# container-vulns sections on a repository's existing releases, back to
+# the oldest release whose image carries SBOM attestations. Dry runs
+# upload the would-be sections as an artifact for review; apply runs
+# PATCH the release bodies.
+#
+# Cross-repo use needs the BACKFILL_TOKEN secret (contents:write on the
+# target repository); without it the default token can only patch this
+# repository's own releases.
+#
+# BEFORE an apply run against another repository: release-event
+# workflows run from the workflow files at each release's TAG, and older
+# tags often fired Build on release edits. Check `on.release.types` in
+# build.yml at the oldest window tags and disable the target's Build
+# workflow for the duration where needed.
+
+# Permissions are set at the job level; default to none at workflow level.
+permissions: {}
+
+on: # yamllint disable-line rule:truthy
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: Target repository (owner/name; defaults to this one)
+        required: false
+        type: string
+        default: ""
+
+      image-name:
+        description: Container image name without registry (e.g. owner/image)
+        required: true
+        type: string
+
+      first-tag:
+        description: Oldest release tag whose image has SBOM attestations
+        required: true
+        type: string
+
+      apply:
+        description: Patch the release bodies (off = dry run, artifact only)
+        required: false
+        type: boolean
+        default: false
+
+jobs:
+  backfill:
+    name: Backfill release notes
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: write
+
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@v2.24.0
+        with:
+          disable-sudo: true
+          egress-policy: audit
+
+      # The checkout provides scripts/backfill-vuln-diff.sh.
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install crane and Grype
+        uses: $/.github/actions/setup-tools
+        with:
+          crane: "true"
+          grype: "true"
+
+      - name: Backfill release notes
+        env:
+          GH_TOKEN: ${{ secrets.BACKFILL_TOKEN || github.token }}
+          REPO: ${{ inputs.repo || github.repository }}
+          IMAGE: ${{ inputs.image-name }}
+          FIRST_TAG: ${{ inputs.first-tag }}
+          APPLY: ${{ inputs.apply }}
+          BACKFILL_WORKDIR: ${{ runner.temp }}/backfill
+        run: |
+          mkdir -p "${BACKFILL_WORKDIR}"
+          ARGS=()
+          if [[ "${APPLY}" == "true" ]]; then
+            ARGS+=(--apply)
+          fi
+          scripts/backfill-vuln-diff.sh "${ARGS[@]}"
+
+      - name: Upload rendered sections
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: backfill-sections
+          path: ${{ runner.temp }}/backfill/out/
+          if-no-files-found: ignore

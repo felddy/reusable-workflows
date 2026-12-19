@@ -68,6 +68,10 @@ workflows:
         - 'docker/login-action@v4.8.0'
         - 'docker/setup-qemu-action@v4.4.0'
         - 'step-security/harden-runner@v2.24.0'
+    '.github/workflows/container-vuln-backfill.yml':
+        - 'actions/checkout@v7.0.1'
+        - 'actions/upload-artifact@v7.0.2'
+        - 'step-security/harden-runner@v2.24.0'
     '.github/workflows/container-vuln-diff.yml':
         - 'actions/checkout@v7.0.1'
         - 'docker/login-action@v4.8.0'
