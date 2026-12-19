@@ -230,7 +230,6 @@ jobs:
 
       - name: Scan SBOM
         id: scan-gate
-        continue-on-error: true
         env:
           SCAN_SEVERITY: ${{ inputs.scan-severity }}
           VEX_FILE: ${{ inputs.vex-file }}
@@ -246,8 +245,8 @@ jobs:
           fi
           # Grype takes a single threshold that implies all higher
           # severities, so the lowest severity listed becomes the threshold.
+          FAIL_ON=""
           if [[ -n "${SCAN_SEVERITY}" ]]; then
-            FAIL_ON=""
             for level in negligible low medium high critical; do
               if grep -qiw "${level}" <<<"${SCAN_SEVERITY}"; then
                 FAIL_ON="${level}"
@@ -260,7 +259,24 @@ jobs:
             fi
             ARGS+=(--fail-on "${FAIL_ON}")
           fi
-          grype "${ARGS[@]}" sbom:sbom.spdx.json
+          echo "fail-on=${FAIL_ON}" >> "$GITHUB_OUTPUT"
+
+          # A nonzero exit alongside a parseable report is the severity
+          # gate tripping: record it for the gate step at the end of the
+          # job, so the SARIF upload, diff, and attestation refresh still
+          # run. A nonzero exit without a report is a scanner failure —
+          # failing here keeps the gate annotation from blaming
+          # vulnerabilities for a crash.
+          rc=0
+          grype "${ARGS[@]}" sbom:sbom.spdx.json || rc=$?
+          if [[ "${rc}" -eq 0 ]]; then
+            echo "gate=passed" >> "$GITHUB_OUTPUT"
+          elif jq -e '.matches' rescan.json > /dev/null 2>&1; then
+            echo "gate=failed" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::Grype failed (exit ${rc}) without producing a report"
+            exit "${rc}"
+          fi
 
       # The refresh step below pushes a new vulnerability attestation NEXT
       # TO the existing ones, so the most recent Grype attestation on the
@@ -311,13 +327,39 @@ jobs:
         continue-on-error: true
 
       - name: Fail if vulnerabilities found
-        if: steps.scan-gate.outcome == 'failure'
+        if: steps.scan-gate.outputs.gate == 'failed'
         env:
           TAG: ${{ matrix.tag }}
           PLATFORM: ${{ matrix.platform }}
-          SCAN_SEVERITY: ${{ inputs.scan-severity }}
+          FAIL_ON: ${{ steps.scan-gate.outputs.fail-on }}
+          DIFF_OUTCOME: ${{ steps.changes.outcome }}
+          APPEARED_COUNT: ${{ steps.changes.outputs.appeared-count }}
+          APPEARED_DIGEST: ${{ steps.changes.outputs.appeared-digest }}
+          BASELINE_TS: ${{ steps.baseline.outputs.timestamp }}
         run: |
-          echo "::error::Rescan of ${TAG} (${PLATFORM}) found vulnerabilities above threshold: ${SCAN_SEVERITY}"
+          # This annotation is what reaches the run page and the failure
+          # email, so it carries the verdict: how many findings trip the
+          # gate, and whether any of them are new since the last scan.
+          GATED=$(jq -r --arg fail_on "${FAIL_ON}" '
+            def rank:
+              {"critical": 0, "high": 1, "medium": 2,
+               "low": 3, "negligible": 4}[.] // 5;
+            [.matches[].vulnerability
+             | select(((.severity // "Unknown") | ascii_downcase | rank)
+                      <= ($fail_on | rank))
+             | .id]
+            | unique | length' rescan.json)
+          MSG="Rescan of ${TAG} (${PLATFORM}): ${GATED} finding(s) at or above the ${FAIL_ON} gate"
+          if [[ "${DIFF_OUTCOME}" == "success" ]]; then
+            if [[ "${APPEARED_COUNT}" -gt 0 ]]; then
+              MSG+="; new since ${BASELINE_TS%%T*}: ${APPEARED_DIGEST}"
+            else
+              MSG+="; nothing new since ${BASELINE_TS%%T*} — known findings persist"
+            fi
+          else
+            MSG+="; no previous scan to compare against"
+          fi
+          echo "::error::${MSG}"
           exit 1
 
       - name: Output rescan summary
@@ -325,7 +367,7 @@ jobs:
         env:
           TAG: ${{ matrix.tag }}
           PLATFORM: ${{ matrix.platform }}
-          GATE_OUTCOME: ${{ steps.scan-gate.outcome }}
+          GATE_OUTCOME: ${{ steps.scan-gate.outputs.gate }}
           DIFF_OUTCOME: ${{ steps.changes.outcome }}
           BASELINE_TS: ${{ steps.baseline.outputs.timestamp }}
         run: |
