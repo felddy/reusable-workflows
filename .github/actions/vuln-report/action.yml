@@ -46,6 +46,13 @@ outputs:
   appeared-count:
     description: Number of findings in the current report but not the baseline
     value: ${{ steps.diff.outputs.appeared-count }}
+  appeared-digest:
+    description: >
+      One-line, severity-ranked digest of the appeared findings (at most
+      three, each with severity, packages, and fixed-in versions, plus an
+      overflow count) sized for a workflow annotation; empty when nothing
+      appeared.
+    value: ${{ steps.diff.outputs.appeared-digest }}
 
 runs:
   using: composite
@@ -70,29 +77,34 @@ runs:
         esac
 
         # Collapse matches to one entry per vulnerability id, keeping
-        # severity, advisory link, and the affected package names.
+        # severity, advisory link, the affected package names, and the
+        # fixed-in versions.
         summarize() {
           jq '[.matches[] | {
                 id: .vulnerability.id,
                 severity: (.vulnerability.severity // "Unknown"),
                 url: (.vulnerability.dataSource // ""),
-                pkg: .artifact.name}]
+                pkg: .artifact.name,
+                fixes: (.vulnerability.fix.versions // [])}]
               | group_by(.id)
               | map({id: .[0].id,
                      severity: .[0].severity,
                      url: .[0].url,
-                     pkgs: ([.[].pkg] | unique)})' "$1"
+                     pkgs: ([.[].pkg] | unique),
+                     fixes: ([.[].fixes[]] | unique)})' "$1"
         }
+
+        # Severity ordering shared by the renderers below.
+        JQ_RANK='def rank:
+          {"Critical": 0, "High": 1, "Medium": 2,
+           "Low": 3, "Negligible": 4}[.severity] // 5;'
 
         # Severity-ranked bullet lists, capped so a stale baseline cannot
         # overrun a release body (GitHub caps bodies at 125000 chars).
         # Each line leads with a severity dot (GitHub advisory palette):
         # the ids align in a column and the sorted list forms color bands.
         render_list() {
-          jq -r '
-            def rank:
-              {"Critical": 0, "High": 1, "Medium": 2,
-               "Low": 3, "Negligible": 4}[.severity] // 5;
+          jq -r "${JQ_RANK}"'
             def dot:
               {"Critical": "🔴", "High": "🟠", "Medium": "🟡",
                "Low": "🔵", "Negligible": "⚪"}[.severity] // "⚪";
@@ -135,6 +147,23 @@ runs:
         echo "cleared-count=${CLEARED_COUNT}" >> "$GITHUB_OUTPUT"
         echo "appeared-count=${APPEARED_COUNT}" >> "$GITHUB_OUTPUT"
         echo "Cleared: ${CLEARED_COUNT}, appeared: ${APPEARED_COUNT}"
+
+        # One line sized for a workflow annotation: the three most severe
+        # appeared findings with their packages and fixed-in versions, and
+        # an overflow count for the rest.
+        APPEARED_DIGEST=$(jq -r "${JQ_RANK}"'
+          sort_by([rank, .id]) as $all
+          | ([$all[0:3][]
+              | .id + " (" + .severity + ": " + (.pkgs | join(", "))
+                + (if (.fixes | length) > 0
+                   then "; fix " + (.fixes | join(", "))
+                   else "" end)
+                + ")"]
+             | join("; "))
+            + (if ($all | length) > 3
+               then " … +" + (($all | length) - 3 | tostring) + " more"
+               else "" end)' <<<"${APPEARED}")
+        echo "appeared-digest=${APPEARED_DIGEST}" >> "$GITHUB_OUTPUT"
 
         append_block() { # $1 label, $2 findings json, $3 count
           if [[ "$3" -eq 0 ]]; then
