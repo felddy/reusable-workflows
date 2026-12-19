@@ -151,14 +151,13 @@ jobs:
           echo "tag=${BASELINE_TAG}" >> "$GITHUB_OUTPUT"
           echo "digest=${BASELINE_DIGEST}" >> "$GITHUB_OUTPUT"
 
-      - name: Scan both releases and diff findings
-        id: diff
+      - name: Resolve diff platform
+        id: resolve
         if: steps.baseline.outputs.skip != 'true'
         env:
           BASELINE_TAG: ${{ steps.baseline.outputs.tag }}
           BASELINE_DIGEST: ${{ steps.baseline.outputs.digest }}
           NEW_DIGEST: ${{ inputs.image-digest }}
-          VEX_FILE: ${{ inputs.vex-file }}
         run: |
           # Resolve one platform present in both indexes — linux/amd64
           # where available — and diff that platform's SBOMs. OS-level
@@ -199,26 +198,56 @@ jobs:
             '$1 == p {print $2; exit}' <<<"${NEW_LIST}")
           echo "Diffing ${PLATFORM}: ${OLD_PLATFORM_DIGEST} -> ${NEW_PLATFORM_DIGEST}"
           echo "platform=${PLATFORM}" >> "$GITHUB_OUTPUT"
+          echo "old-digest=${OLD_PLATFORM_DIGEST}" >> "$GITHUB_OUTPUT"
+          echo "new-digest=${NEW_PLATFORM_DIGEST}" >> "$GITHUB_OUTPUT"
 
-          # SBOMs were attested per platform at build time; scanning them
-          # avoids pulling either image. Bundle format notes are in
-          # container-rescan.yml.
-          fetch_sbom() {
-            cosign download attestation \
-              --predicate-type "${PREDICATE_TYPE_SBOM}" \
-              "ghcr.io/${IMAGE_NAME}@$1" \
-              | head -n1 | jq -r '.dsseEnvelope.payload // .payload' \
-              | base64 -d | jq '.predicate' > "$2"
-            jq -e '.spdxVersion' "$2" > /dev/null
-          }
+      # SBOMs were attested per platform at build time; scanning them
+      # avoids pulling either image.
+      - name: Fetch baseline SBOM attestation
+        id: old-sbom
+        if: >
+          steps.baseline.outputs.skip != 'true' &&
+          steps.resolve.outputs.skip != 'true'
+        uses: $/.github/actions/fetch-attestation
+        with:
+          subject: ghcr.io/${{ inputs.image-name }}@${{ steps.resolve.outputs.old-digest }}
+          predicate-type: ${{ env.PREDICATE_TYPE_SBOM }}
+          output-file: old-sbom.spdx.json
 
-          if ! fetch_sbom "${OLD_PLATFORM_DIGEST}" old-sbom.spdx.json; then
+      - name: Fetch release SBOM attestation
+        id: new-sbom
+        if: >
+          steps.baseline.outputs.skip != 'true' &&
+          steps.resolve.outputs.skip != 'true'
+        uses: $/.github/actions/fetch-attestation
+        with:
+          subject: ghcr.io/${{ inputs.image-name }}@${{ steps.resolve.outputs.new-digest }}
+          predicate-type: ${{ env.PREDICATE_TYPE_SBOM }}
+          output-file: new-sbom.spdx.json
+
+      - name: Scan both releases
+        id: scan
+        if: >
+          steps.baseline.outputs.skip != 'true' &&
+          steps.resolve.outputs.skip != 'true'
+        env:
+          BASELINE_TAG: ${{ steps.baseline.outputs.tag }}
+          PLATFORM: ${{ steps.resolve.outputs.platform }}
+          OLD_FOUND: ${{ steps.old-sbom.outputs.found }}
+          NEW_FOUND: ${{ steps.new-sbom.outputs.found }}
+          VEX_FILE: ${{ inputs.vex-file }}
+        run: |
+          # A baseline that predates SBOM attestation skips cleanly; a
+          # missing attestation on the digest just published is an error.
+          if [[ "${OLD_FOUND}" != "true" ]] \
+            || ! jq -e '.spdxVersion' old-sbom.spdx.json > /dev/null; then
             echo "::warning::No SBOM attestation for baseline ${BASELINE_TAG} (${PLATFORM}); skipping vulnerability diff."
             echo "skip=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if ! fetch_sbom "${NEW_PLATFORM_DIGEST}" new-sbom.spdx.json; then
-            echo "::error::No SBOM attestation for the newly published digest ${NEW_PLATFORM_DIGEST}"
+          if [[ "${NEW_FOUND}" != "true" ]] \
+            || ! jq -e '.spdxVersion' new-sbom.spdx.json > /dev/null; then
+            echo "::error::No SBOM attestation for the newly published image (${PLATFORM})"
             exit 1
           fi
 
@@ -237,7 +266,8 @@ jobs:
         id: report
         if: >
           steps.baseline.outputs.skip != 'true' &&
-          steps.diff.outputs.skip != 'true'
+          steps.resolve.outputs.skip != 'true' &&
+          steps.scan.outputs.skip != 'true'
         uses: $/.github/actions/vuln-report
         with:
           baseline-json: old-scan.json
@@ -250,10 +280,11 @@ jobs:
       - name: Assemble release-notes section
         if: >
           steps.baseline.outputs.skip != 'true' &&
-          steps.diff.outputs.skip != 'true'
+          steps.resolve.outputs.skip != 'true' &&
+          steps.scan.outputs.skip != 'true'
         env:
           BASELINE_TAG: ${{ steps.baseline.outputs.tag }}
-          PLATFORM: ${{ steps.diff.outputs.platform }}
+          PLATFORM: ${{ steps.resolve.outputs.platform }}
           REMEDIATED_COUNT: ${{ steps.report.outputs.cleared-count }}
           INTRODUCED_COUNT: ${{ steps.report.outputs.appeared-count }}
         run: |
@@ -276,56 +307,29 @@ jobs:
 
           cat section.md
 
+      # The default verify line (section.md's second) carries image,
+      # baseline, and platform: unique per flavor, so finding it verbatim
+      # proves the write survived. Concurrent flavors serialize via the
+      # shared concurrency group on this job's caller.
       - name: Record vulnerability diff in release notes
         if: >
           steps.baseline.outputs.skip != 'true' &&
-          steps.diff.outputs.skip != 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.release-tag }}
-        run: |
-          MARKER_START="<!-- container-vulns:${IMAGE_NAME} -->"
-          MARKER_END="<!-- /container-vulns:${IMAGE_NAME} -->"
-          SECTION=$(cat section.md)
-          # The lead line carries image, baseline, and platform: unique per
-          # flavor, so finding it verbatim proves our write survived.
-          VERIFY_LINE=$(sed -n '2p' section.md)
-
-          # Concurrent flavors patch the same body; same strategy as
-          # record-release-digest in container-pipeline.yml: serialize via
-          # the shared concurrency group, then catch racing stale writes
-          # with a delayed read-back and retry.
-          for attempt in 1 2 3 4 5; do
-            RELEASE_JSON=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}")
-            RELEASE_ID=$(jq -r '.id' <<<"${RELEASE_JSON}")
-            BODY=$(jq -r '.body // ""' <<<"${RELEASE_JSON}")
-
-            # Replace any previous section for this image (idempotent re-runs)
-            CLEANED=$(printf '%s\n' "${BODY}" | awk -v s="${MARKER_START}" -v e="${MARKER_END}" '
-              $0 == s {skip=1; next}
-              $0 == e {skip=0; next}
-              !skip {print}')
-
-            NEW_BODY="${CLEANED}"$'\n\n'"${SECTION}"
-            gh api --method PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \
-              -f body="${NEW_BODY}" > /dev/null
-
-            sleep $((RANDOM % 8 + 5))
-            CURRENT=$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" --jq '.body // ""')
-            if grep -qF "${VERIFY_LINE}" <<<"${CURRENT}"; then
-              echo "Recorded vulnerability diff on release ${RELEASE_TAG}"
-              exit 0
-            fi
-            echo "Lost a concurrent update race (attempt ${attempt}); retrying"
-          done
-          echo "::error::Failed to record the vulnerability diff after 5 attempts"
-          exit 1
+          steps.resolve.outputs.skip != 'true' &&
+          steps.scan.outputs.skip != 'true'
+        uses: $/.github/actions/patch-release-section
+        with:
+          release-tag: ${{ inputs.release-tag }}
+          marker: container-vulns:${{ inputs.image-name }}
+          section-file: section.md
+          github-token: ${{ github.token }}
 
       - name: Output diff summary
         if: always()
         env:
           BASELINE_SKIP: ${{ steps.baseline.outputs.skip }}
-          DIFF_SKIP: ${{ steps.diff.outputs.skip }}
+          DIFF_SKIP: >-
+            ${{ steps.resolve.outputs.skip == 'true'
+             || steps.scan.outputs.skip == 'true' }}
           RELEASE_TAG: ${{ inputs.release-tag }}
         run: |
           {

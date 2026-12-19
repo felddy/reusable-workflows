@@ -1,0 +1,95 @@
+---
+name: Patch release section
+description: >
+  Replace or append one marked section of a GitHub release body without
+  touching anything outside it, surviving concurrent writers. Release
+  notes remain editable after publish even under immutable releases, so
+  marked sections link frozen releases to data computed later. Callers
+  serialize via a shared concurrency group; this action additionally
+  catches racing stale writes with a delayed read-back and retries.
+  Reference it from this repository's workflows as
+  `uses: $/.github/actions/patch-release-section`.
+
+inputs:
+  release-tag:
+    description: Tag of the release whose notes are patched
+    required: true
+  marker:
+    description: >
+      Inner marker name (e.g. "container-digest:owner/img"); the section
+      sits between `<!-- marker -->` and `<!-- /marker -->` lines.
+    required: true
+  section-file:
+    description: >
+      File holding the full replacement section, including both marker
+      lines.
+    required: true
+  verify-line:
+    description: >
+      A line whose verbatim presence in the read-back body proves this
+      write survived; defaults to the section file's second line. Pass a
+      line unique to this run (e.g. one carrying the digest) when the
+      default could also match a stale section.
+    required: false
+    default: ""
+  github-token:
+    description: Token with contents:write on the repository
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Patch release body
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        RELEASE_TAG: ${{ inputs.release-tag }}
+        MARKER: ${{ inputs.marker }}
+        SECTION_FILE: ${{ inputs.section-file }}
+        VERIFY_LINE_INPUT: ${{ inputs.verify-line }}
+      run: |
+        MARKER_START="<!-- ${MARKER} -->"
+        MARKER_END="<!-- /${MARKER} -->"
+        SECTION=$(cat "${SECTION_FILE}")
+        VERIFY_LINE="${VERIFY_LINE_INPUT:-$(sed -n '2p' "${SECTION_FILE}")}"
+
+        if [[ "$(head -n1 "${SECTION_FILE}")" != "${MARKER_START}" ]]; then
+          echo "::error::${SECTION_FILE} does not start with ${MARKER_START}"
+          exit 1
+        fi
+
+        # Concurrent writers patch the same body. The caller's concurrency
+        # group serializes up to two of them; the delayed read-back below
+        # catches a racing stale write and retries. (With more than two
+        # writers GitHub may cancel a queued job — that surfaces as a
+        # visible job failure, never a silent loss.)
+        for attempt in 1 2 3 4 5; do
+          RELEASE_JSON=$(gh api \
+            "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}")
+          RELEASE_ID=$(jq -r '.id' <<<"${RELEASE_JSON}")
+          BODY=$(jq -r '.body // ""' <<<"${RELEASE_JSON}")
+
+          # Replace any previous section for this marker (idempotent
+          # re-runs). Built line-by-line so existing release-note content
+          # is never reindented or otherwise rewritten outside the section.
+          CLEANED=$(printf '%s\n' "${BODY}" \
+            | awk -v s="${MARKER_START}" -v e="${MARKER_END}" '
+                $0 == s {skip=1; next}
+                $0 == e {skip=0; next}
+                !skip {print}')
+
+          NEW_BODY="${CLEANED}"$'\n\n'"${SECTION}"
+          gh api --method PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \
+            -f body="${NEW_BODY}" > /dev/null
+
+          sleep $((RANDOM % 8 + 5))
+          CURRENT=$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \
+            --jq '.body // ""')
+          if grep -qF "${VERIFY_LINE}" <<<"${CURRENT}"; then
+            echo "Patched section '${MARKER}' on release ${RELEASE_TAG}"
+            exit 0
+          fi
+          echo "Lost a concurrent update race (attempt ${attempt}); retrying"
+        done
+        echo "::error::Failed to patch section '${MARKER}' after 5 attempts"
+        exit 1
