@@ -324,6 +324,10 @@ jobs:
           predicate-type: ${{ env.PREDICATE_TYPE_VULN }}
           predicate-path: rescan.json
           push-to-registry: true
+          # Step summaries render in execution order, and this step runs
+          # before the rescan summary: its default attestation blurb would
+          # push the vulnerability report off the top of the page.
+          show-summary: false
         continue-on-error: true
 
       - name: Fail if vulnerabilities found
