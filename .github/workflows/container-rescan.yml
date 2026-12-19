@@ -207,19 +207,22 @@ jobs:
           # overwrite each other in code scanning.
           echo "sarif-category=rescan-${IMAGE_SLUG}-${TAG}-${PLATFORM_SLUG}" >> "$GITHUB_OUTPUT"
 
+      # The SBOM was attested at build time; scanning it avoids pulling
+      # the image or any base layers.
       - name: Download SBOM attestation
-        run: |
-          # The SBOM was attested at build time; scanning it avoids pulling
-          # the image or any base layers. GitHub attestations are stored as
-          # Sigstore bundles (statement at .dsseEnvelope.payload); plain DSSE
-          # envelopes carry it at .payload.
-          cosign download attestation \
-            --predicate-type "${PREDICATE_TYPE_SBOM}" \
-            "${IMAGE_REF}" \
-            | head -n1 | jq -r '.dsseEnvelope.payload // .payload' | base64 -d \
-            | jq '.predicate' > sbom.spdx.json
+        id: sbom
+        uses: $/.github/actions/fetch-attestation
+        with:
+          subject: ${{ env.IMAGE_REF }}
+          predicate-type: ${{ env.PREDICATE_TYPE_SBOM }}
+          output-file: sbom.spdx.json
 
-          if ! jq -e '.spdxVersion' sbom.spdx.json > /dev/null; then
+      - name: Validate SBOM
+        env:
+          SBOM_FOUND: ${{ steps.sbom.outputs.found }}
+        run: |
+          if [[ "${SBOM_FOUND}" != "true" ]] \
+            || ! jq -e '.spdxVersion' sbom.spdx.json > /dev/null; then
             echo "::error::No SPDX SBOM attestation found for ${IMAGE_REF}"
             exit 1
           fi
@@ -259,39 +262,22 @@ jobs:
           fi
           grype "${ARGS[@]}" sbom:sbom.spdx.json
 
+      # The refresh step below pushes a new vulnerability attestation NEXT
+      # TO the existing ones, so the most recent Grype attestation on the
+      # digest right now is the previous scan's verdict. Build-time Trivy
+      # attestations share the predicate type but not the schema; a
+      # cross-scanner diff reports scanner disagreement, not change, so
+      # only Grype baselines are compared.
       - name: Locate previous scan baseline
         id: baseline
         # Reporting only — a baseline problem must never fail the rescan.
         continue-on-error: true
-        run: |
-          # The refresh step below pushes a new vulnerability attestation
-          # NEXT TO the existing ones, so the most recent Grype attestation
-          # on the digest right now is the previous scan's verdict.
-          # Build-time Trivy attestations share the predicate type but not
-          # the schema; a cross-scanner diff reports scanner disagreement,
-          # not change, so only Grype baselines are compared.
-          echo "found=false" >> "$GITHUB_OUTPUT"
-          cosign download attestation \
-            --predicate-type "${PREDICATE_TYPE_VULN}" \
-            "${IMAGE_REF}" > vuln-bundles.jsonl 2>/dev/null || true
-
-          jq -c '
-            try ((.dsseEnvelope.payload // .payload) | @base64d | fromjson
-                 | .predicate) catch empty
-            | select(type == "object" and has("matches"))' \
-            vuln-bundles.jsonl 2>/dev/null \
-            | jq -s 'sort_by(.descriptor.timestamp // "") | last // empty' \
-            > prev-scan.json
-
-          if ! jq -e 'has("matches")' prev-scan.json > /dev/null 2>&1; then
-            echo "No previous Grype attestation on ${IMAGE_REF}; skipping change diff."
-            exit 0
-          fi
-          BASELINE_TS=$(jq -r '.descriptor.timestamp // "unknown time"' prev-scan.json)
-          echo "Baseline attestation from ${BASELINE_TS}"
-          # Last write wins: found=true replaces the default above.
-          echo "found=true" >> "$GITHUB_OUTPUT"
-          echo "timestamp=${BASELINE_TS}" >> "$GITHUB_OUTPUT"
+        uses: $/.github/actions/fetch-attestation
+        with:
+          subject: ${{ env.IMAGE_REF }}
+          predicate-type: ${{ env.PREDICATE_TYPE_VULN }}
+          select: newest-grype
+          output-file: prev-scan.json
 
       - name: Diff against previous rescan
         id: changes

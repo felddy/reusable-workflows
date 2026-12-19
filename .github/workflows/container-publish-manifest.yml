@@ -499,6 +499,9 @@ jobs:
               echo "::error::No digest artifact found for ${PLATFORM}"
               exit 1
             fi
+            # Inline copy of .github/actions/fetch-attestation's "first"
+            # extraction (keep in sync): this one lives mid-branch in the
+            # artifact-fallback logic, where a step-shaped action can't go.
             # GitHub attestations are stored as Sigstore bundles (statement
             # at .dsseEnvelope.payload); plain DSSE envelopes use .payload.
             cosign download attestation \

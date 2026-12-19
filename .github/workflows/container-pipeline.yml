@@ -820,21 +820,16 @@ jobs:
           allowed-endpoints: >
             api.github.com:443
 
-      - name: Record image digest in release notes
+      - name: Assemble digest section
         env:
-          GH_TOKEN: ${{ github.token }}
           IMAGE_NAME: ${{ inputs.image-name }}
           DIGEST: ${{ needs.publish.outputs.image-digest }}
           ATTESTATIONS_SUPPORTED: ${{ needs.publish.outputs.attestations-supported }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
-          MARKER_START="<!-- container-digest:${IMAGE_NAME} -->"
-          MARKER_END="<!-- /container-digest:${IMAGE_NAME} -->"
-
           # Built line-by-line so existing release-note content is never
           # reindented or otherwise rewritten outside this section.
           SECTION_LINES=(
-            "${MARKER_START}"
+            "<!-- container-digest:${IMAGE_NAME} -->"
             "**Container image** \`ghcr.io/${IMAGE_NAME}\`"
             ""
             '```text'
@@ -850,39 +845,19 @@ jobs:
               "Verify: \`gh attestation verify oci://ghcr.io/${IMAGE_NAME}@${DIGEST} --repo ${GITHUB_REPOSITORY} --signer-repo felddy/reusable-workflows\`"
             )
           fi
-          SECTION_LINES+=("${MARKER_END}")
-          SECTION=$(printf '%s\n' "${SECTION_LINES[@]}")
+          SECTION_LINES+=("<!-- /container-digest:${IMAGE_NAME} -->")
+          printf '%s\n' "${SECTION_LINES[@]}" > digest-section.md
 
-          # Concurrent flavors patch the same body. The job-level concurrency
-          # group serializes up to two flavors; the delayed read-back below
-          # catches a racing stale write and retries. (With more than two
-          # flavors GitHub may cancel a queued job — that surfaces as a
-          # visible job failure, never a silent loss.)
-          for attempt in 1 2 3 4 5; do
-            RELEASE_JSON=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}")
-            RELEASE_ID=$(jq -r '.id' <<<"${RELEASE_JSON}")
-            BODY=$(jq -r '.body // ""' <<<"${RELEASE_JSON}")
-
-            # Replace any previous section for this image (idempotent re-runs)
-            CLEANED=$(printf '%s\n' "${BODY}" | awk -v s="${MARKER_START}" -v e="${MARKER_END}" '
-              $0 == s {skip=1; next}
-              $0 == e {skip=0; next}
-              !skip {print}')
-
-            NEW_BODY="${CLEANED}"$'\n\n'"${SECTION}"
-            gh api --method PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \
-              -f body="${NEW_BODY}" > /dev/null
-
-            sleep $((RANDOM % 8 + 5))
-            CURRENT=$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" --jq '.body // ""')
-            if grep -qF "ghcr.io/${IMAGE_NAME}@${DIGEST}" <<<"${CURRENT}"; then
-              echo "Recorded ghcr.io/${IMAGE_NAME}@${DIGEST} on release ${RELEASE_TAG}"
-              exit 0
-            fi
-            echo "Lost a concurrent update race (attempt ${attempt}); retrying"
-          done
-          echo "::error::Failed to record the image digest after 5 attempts"
-          exit 1
+      # The digest line is unique per run, so it is the verify line: a
+      # stale section from a racing writer cannot match it.
+      - name: Record image digest in release notes
+        uses: $/.github/actions/patch-release-section
+        with:
+          release-tag: ${{ github.event.release.tag_name }}
+          marker: container-digest:${{ inputs.image-name }}
+          section-file: digest-section.md
+          verify-line: ghcr.io/${{ inputs.image-name }}@${{ needs.publish.outputs.image-digest }}
+          github-token: ${{ github.token }}
 
   # The remediation story of a release — which fixable findings the
   # rebuild cleared, and which arrived — is recorded next to the digest by

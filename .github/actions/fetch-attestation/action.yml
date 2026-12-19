@@ -1,0 +1,100 @@
+---
+name: Fetch attestation predicate
+description: >
+  Download an attestation for an image digest from the registry and
+  extract its predicate to a file. GitHub attestations are stored as
+  Sigstore bundles (statement at .dsseEnvelope.payload); plain DSSE
+  envelopes carry it at .payload — this action owns that format
+  knowledge. Absence is not an error: the `found` output says whether a
+  predicate was extracted, and callers decide what a miss means.
+  (container-publish-manifest.yml keeps one inline copy of the first
+  bundle's extraction inside its artifact-fallback branch; keep that in
+  sync.) Reference it from this repository's workflows as
+  `uses: $/.github/actions/fetch-attestation`.
+
+inputs:
+  subject:
+    description: Full image reference including digest (ghcr.io/owner/img@sha256:...)
+    required: true
+  predicate-type:
+    description: Predicate type URI to download
+    required: true
+  select:
+    description: >
+      Which attestation to extract: "first" takes the first bundle;
+      "newest-grype" takes the Grype report predicate with the latest
+      descriptor.timestamp, skipping other schemas (e.g. build-time
+      Trivy reports under the same predicate type).
+    required: false
+    default: first
+  output-file:
+    description: Path to write the extracted predicate JSON to
+    required: true
+
+outputs:
+  found:
+    description: Whether a predicate was extracted ("true"/"false")
+    value: ${{ steps.fetch.outputs.found }}
+  timestamp:
+    description: >
+      descriptor.timestamp of the selected Grype predicate
+      (newest-grype only)
+    value: ${{ steps.fetch.outputs.timestamp }}
+
+runs:
+  using: composite
+  steps:
+    - name: Download and extract
+      id: fetch
+      shell: bash
+      env:
+        SUBJECT: ${{ inputs.subject }}
+        PREDICATE_TYPE: ${{ inputs.predicate-type }}
+        SELECT: ${{ inputs.select }}
+        OUTPUT_FILE: ${{ inputs.output-file }}
+      run: |
+        case "${SELECT}" in
+          first|newest-grype) ;;
+          *)
+            echo "::error::select must be 'first' or 'newest-grype'"
+            exit 1
+            ;;
+        esac
+
+        echo "found=false" >> "$GITHUB_OUTPUT"
+        echo "timestamp=" >> "$GITHUB_OUTPUT"
+
+        BUNDLES=$(mktemp)
+        cosign download attestation \
+          --predicate-type "${PREDICATE_TYPE}" \
+          "${SUBJECT}" > "${BUNDLES}" 2>/dev/null || true
+
+        if [[ "${SELECT}" == "first" ]]; then
+          head -n1 "${BUNDLES}" \
+            | jq -r '.dsseEnvelope.payload // .payload' \
+            | base64 -d 2>/dev/null | jq '.predicate' > "${OUTPUT_FILE}" || true
+          if jq -e 'type == "object"' "${OUTPUT_FILE}" > /dev/null 2>&1; then
+            # Last write wins: found=true replaces the default above.
+            echo "found=true" >> "$GITHUB_OUTPUT"
+            echo "Extracted ${PREDICATE_TYPE} predicate for ${SUBJECT}"
+          else
+            echo "No ${PREDICATE_TYPE} attestation found for ${SUBJECT}"
+          fi
+        else
+          jq -c '
+            try ((.dsseEnvelope.payload // .payload) | @base64d | fromjson
+                 | .predicate) catch empty
+            | select(type == "object" and has("matches"))' \
+            "${BUNDLES}" 2>/dev/null \
+            | jq -s 'sort_by(.descriptor.timestamp // "") | last // empty' \
+            > "${OUTPUT_FILE}"
+          if jq -e 'has("matches")' "${OUTPUT_FILE}" > /dev/null 2>&1; then
+            TS=$(jq -r '.descriptor.timestamp // "unknown time"' "${OUTPUT_FILE}")
+            echo "found=true" >> "$GITHUB_OUTPUT"
+            echo "timestamp=${TS}" >> "$GITHUB_OUTPUT"
+            echo "Selected Grype predicate from ${TS}"
+          else
+            echo "No Grype attestation found for ${SUBJECT}"
+          fi
+        fi
+        rm -f "${BUNDLES}"
