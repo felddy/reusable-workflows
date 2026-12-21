@@ -48,7 +48,7 @@ on: # yamllint disable-line rule:truthy
         type: string
       gosec-version:
         # renovate: datasource=github-releases depName=securego/gosec
-        default: v2.30.0
+        default: v2.31.0
         description: The version of gosec to use.
         required: false
         type: string
