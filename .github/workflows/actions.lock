@@ -111,7 +111,7 @@ workflows:
         - 'step-security/harden-runner@v2.24.0'
     '.github/workflows/renovate.yml':
         - 'actions/create-github-app-token@v3.4.0'
-        - 'renovatebot/github-action@v48.0.2'
+        - 'renovatebot/github-action@v48.0.3'
         - 'step-security/harden-runner@v2.24.0'
     '.github/workflows/scorecards.yml':
         - 'actions/checkout@v7.0.1'
@@ -338,9 +338,9 @@ dependencies:
         commit: 'sha1-1b9a80c056b620d92cedb9d9b5a223409c68ddfa'
         owner_id: 18365890
         repo_id: 193685475
-    'renovatebot/github-action@v48.0.2':
-        ref: 'v48.0.2'
-        commit: 'sha1-0f8f1d776438c9c3eac685549bef128e74fc332d'
+    'renovatebot/github-action@v48.0.3':
+        ref: 'v48.0.3'
+        commit: 'sha1-cd01a7e29b5091242878d716318b19d554f7ee30'
         owner_id: 38656520
         repo_id: 252754603
     'sigstore/cosign-installer@v4.1.4':
