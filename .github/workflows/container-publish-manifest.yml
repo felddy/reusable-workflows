@@ -300,7 +300,7 @@ jobs:
 
       - name: Install ORAS
         if: inputs.push
-        uses: oras-project/setup-oras@v2.0.4
+        uses: oras-project/setup-oras@v2.0.5
 
       # Re-publishing the same digests (e.g. a scheduled edge run with a warm
       # cache) yields the same index digest; skip attestations that already
