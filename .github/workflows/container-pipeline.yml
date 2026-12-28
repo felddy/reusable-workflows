@@ -348,7 +348,7 @@ jobs:
 
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@v2.24.0
+        uses: step-security/harden-runner@v2.24.1
         with:
           disable-sudo: true
           egress-policy: audit
@@ -660,7 +660,7 @@ jobs:
 
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@v2.24.0
+        uses: step-security/harden-runner@v2.24.1
         with:
           disable-sudo: true
           egress-policy: block
@@ -813,7 +813,7 @@ jobs:
 
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@v2.24.0
+        uses: step-security/harden-runner@v2.24.1
         with:
           disable-sudo: true
           egress-policy: block

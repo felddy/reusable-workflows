@@ -8,7 +8,7 @@ workflows:
     '.github/workflows/_rescan.yml': []
     '.github/workflows/_retag.yml': []
     '.github/workflows/ci-gate.yml':
-        - 'step-security/harden-runner@v2.24.0'
+        - 'step-security/harden-runner@v2.24.1'
     '.github/workflows/codeql-analysis.yml':
         - 'actions/checkout@v7.0.1'
         - 'cisagov/action-job-preamble@v1.2.0'
@@ -18,7 +18,7 @@ workflows:
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-go@v7.1.0'
         - 'astral-sh/setup-uv@v10.4.2'
-        - 'step-security/harden-runner@v2.24.0'
+        - 'step-security/harden-runner@v2.24.1'
     '.github/workflows/container-build.yml':
         - 'actions/attest@v4.2.2'
         - 'actions/checkout@v7.0.1'
@@ -32,15 +32,15 @@ workflows:
         - 'github/codeql-action@v4.39.7'
         - 'oras-project/setup-oras@v2.0.5'
         - 'sigstore/cosign-installer@v4.1.4'
-        - 'step-security/harden-runner@v2.24.0'
+        - 'step-security/harden-runner@v2.24.1'
     '.github/workflows/container-mirror.yml':
         - 'docker/login-action@v4.8.0'
         - 'oras-project/setup-oras@v2.0.5'
-        - 'step-security/harden-runner@v2.24.0'
+        - 'step-security/harden-runner@v2.24.1'
     '.github/workflows/container-pipeline.yml':
         - 'actions/checkout@v7.0.1'
         - 'docker/metadata-action@v6.2.0'
-        - 'step-security/harden-runner@v2.24.0'
+        - 'step-security/harden-runner@v2.24.1'
     '.github/workflows/container-publish-manifest.yml':
         - 'actions/attest-build-provenance@v4.2.2'
         - 'actions/attest@v4.2.2'
@@ -48,17 +48,17 @@ workflows:
         - 'docker/setup-buildx-action@v4.4.1'
         - 'oras-project/setup-oras@v2.0.5'
         - 'sigstore/cosign-installer@v4.1.4'
-        - 'step-security/harden-runner@v2.24.0'
+        - 'step-security/harden-runner@v2.24.1'
     '.github/workflows/container-rescan.yml':
         - 'actions/attest@v4.2.2'
         - 'actions/checkout@v7.0.1'
         - 'docker/login-action@v4.8.0'
         - 'github/codeql-action@v4.39.7'
         - 'sigstore/cosign-installer@v4.1.4'
-        - 'step-security/harden-runner@v2.24.0'
+        - 'step-security/harden-runner@v2.24.1'
     '.github/workflows/container-retag.yml':
         - 'docker/login-action@v4.8.0'
-        - 'step-security/harden-runner@v2.24.0'
+        - 'step-security/harden-runner@v2.24.1'
     '.github/workflows/container-test.yml':
         - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
@@ -67,64 +67,64 @@ workflows:
         - 'astral-sh/setup-uv@v10.4.2'
         - 'docker/login-action@v4.8.0'
         - 'docker/setup-qemu-action@v4.4.0'
-        - 'step-security/harden-runner@v2.24.0'
+        - 'step-security/harden-runner@v2.24.1'
     '.github/workflows/container-vuln-backfill.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/upload-artifact@v7.0.2'
-        - 'step-security/harden-runner@v2.24.0'
+        - 'step-security/harden-runner@v2.24.1'
     '.github/workflows/container-vuln-diff.yml':
         - 'actions/checkout@v7.0.1'
         - 'docker/login-action@v4.8.0'
         - 'sigstore/cosign-installer@v4.1.4'
-        - 'step-security/harden-runner@v2.24.0'
+        - 'step-security/harden-runner@v2.24.1'
     '.github/workflows/dependency-review.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/dependency-review-action@v5.0.1'
-        - 'step-security/harden-runner@v2.24.0'
+        - 'step-security/harden-runner@v2.24.1'
     '.github/workflows/diagnostics.yml':
         - 'crazy-max/ghaction-dump-context@v3.1.0'
         - 'crazy-max/ghaction-github-status@v5.1.0'
-        - 'step-security/harden-runner@v2.24.0'
+        - 'step-security/harden-runner@v2.24.1'
     '.github/workflows/dockerhub-description.yml':
         - 'actions/checkout@v7.0.1'
         - 'peter-evans/dockerhub-description@v5.0.0'
-        - 'step-security/harden-runner@v2.24.0'
+        - 'step-security/harden-runner@v2.24.1'
     '.github/workflows/label-automerge.yml': []
     '.github/workflows/label-prs.yml':
         - 'actions/labeler@v7.0.0'
         - 'cisagov/action-job-preamble@v1.2.0'
     '.github/workflows/project-config.yml':
         - 'actions/checkout@v7.0.1'
-        - 'step-security/harden-runner@v2.24.0'
+        - 'step-security/harden-runner@v2.24.1'
     '.github/workflows/python-build.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/download-artifact@v8.0.2'
         - 'actions/upload-artifact@v7.0.2'
         - 'astral-sh/setup-uv@v10.4.2'
-        - 'step-security/harden-runner@v2.24.0'
+        - 'step-security/harden-runner@v2.24.1'
     '.github/workflows/release-please.yml':
-        - 'googleapis/release-please-action@v5.0.3'
-        - 'step-security/harden-runner@v2.24.0'
+        - 'googleapis/release-please-action@v5.0.4'
+        - 'step-security/harden-runner@v2.24.1'
     '.github/workflows/render-docs.yml':
         - 'actions/checkout@v7.0.1'
         - 'astral-sh/setup-uv@v10.4.2'
-        - 'step-security/harden-runner@v2.24.0'
+        - 'step-security/harden-runner@v2.24.1'
     '.github/workflows/renovate.yml':
-        - 'actions/create-github-app-token@v3.4.0'
-        - 'renovatebot/github-action@v48.0.3'
-        - 'step-security/harden-runner@v2.24.0'
+        - 'actions/create-github-app-token@v3.5.0'
+        - 'renovatebot/github-action@v48.0.4'
+        - 'step-security/harden-runner@v2.24.1'
     '.github/workflows/scorecards.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/upload-artifact@v7.0.2'
         - 'github/codeql-action@v4.39.7'
         - 'ossf/scorecard-action@v2.6.0'
-        - 'step-security/harden-runner@v2.24.0'
+        - 'step-security/harden-runner@v2.24.1'
     '.github/workflows/stale-issues.yml':
         - 'actions/stale@v11.0.0'
-        - 'step-security/harden-runner@v2.24.0'
+        - 'step-security/harden-runner@v2.24.1'
     '.github/workflows/sync-labels.yml':
         - 'crazy-max/ghaction-github-labeler@v7.0.0'
-        - 'step-security/harden-runner@v2.24.0'
+        - 'step-security/harden-runner@v2.24.1'
 dependencies:
     'actions/attest-build-provenance@v4.2.2':
         ref: 'v4.2.2'
@@ -168,9 +168,9 @@ dependencies:
         commit: 'sha1-3d3c42e5aac5ba805825da76410c181273ba90b1'
         owner_id: 44036562
         repo_id: 197814629
-    'actions/create-github-app-token@v3.4.0':
-        ref: 'v3.4.0'
-        commit: 'sha1-f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc'
+    'actions/create-github-app-token@v3.5.0':
+        ref: 'v3.5.0'
+        commit: 'sha1-acaece7d8da19e4b5d04e168913c70a76932682e'
         owner_id: 44036562
         repo_id: 642580244
     'actions/dependency-review-action@v5.0.1':
@@ -318,9 +318,9 @@ dependencies:
         commit: 'sha1-bf82d13b9b10051d224345ab9184f5ede0a94289'
         owner_id: 127101480
         repo_id: 620901378
-    'googleapis/release-please-action@v5.0.3':
-        ref: 'v5.0.3'
-        commit: 'sha1-551209b7dd10cb61b2fbcdce28aa097d1e689759'
+    'googleapis/release-please-action@v5.0.4':
+        ref: 'v5.0.4'
+        commit: 'sha1-27f1e904f8f8f51ba798e71484ab92895a74d0dc'
         owner_id: 16785467
         repo_id: 262236530
     'oras-project/setup-oras@v2.0.5':
@@ -338,9 +338,9 @@ dependencies:
         commit: 'sha1-1b9a80c056b620d92cedb9d9b5a223409c68ddfa'
         owner_id: 18365890
         repo_id: 193685475
-    'renovatebot/github-action@v48.0.3':
-        ref: 'v48.0.3'
-        commit: 'sha1-cd01a7e29b5091242878d716318b19d554f7ee30'
+    'renovatebot/github-action@v48.0.4':
+        ref: 'v48.0.4'
+        commit: 'sha1-6207c0d561960041bfbfef7521f6603c895b286a'
         owner_id: 38656520
         repo_id: 252754603
     'sigstore/cosign-installer@v4.1.4':
@@ -353,8 +353,8 @@ dependencies:
         commit: 'sha1-46b06cea07f9e64621fdf066ba77ac6915163d43'
         owner_id: 88700172
         repo_id: 422287306
-    'step-security/harden-runner@v2.24.0':
-        ref: 'v2.24.0'
-        commit: 'sha1-a0aec960f8e7f7f2a0335a089fb53d28a4bedeab'
+    'step-security/harden-runner@v2.24.1':
+        ref: 'v2.24.1'
+        commit: 'sha1-2729a7c62761011636927c1fdd6ae297c79cf96c'
         owner_id: 88700172
         repo_id: 422287306
