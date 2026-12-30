@@ -45,7 +45,9 @@ on: # yamllint disable-line rule:truthy
       vex-file:
         description: >
           Path to an OpenVEX document in the caller repository; passed to
-          Grype so known-not-exploitable findings are suppressed.
+          Grype so known-not-exploitable findings are suppressed, and
+          published as an OpenVEX attestation on each rescanned tag's index
+          digest so registry consumers can discover the same assessments.
         required: false
         type: string
         default: ""
@@ -405,3 +407,125 @@ jobs:
             echo "**Image:** \`${IMAGE_REF}\`"
             echo "**Severity gate:** \`${GATE_OUTCOME}\`"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # Publish the caller's VEX document as an OpenVEX attestation on each
+  # rescanned tag's index digest. The registry copy is what third-party
+  # scanners discover (the attestation subject carries the image identity),
+  # while the scan jobs above read the repository copy directly. Attested
+  # per tag index — not per platform digest — because consumers resolve a
+  # tag to its index before looking up attestations. Runs daily with the
+  # rescan, so an edited VEX document reaches the registry without a
+  # rebuild; an unchanged document is not re-attested.
+  attest-vex:
+    name: Attest VEX document (${{ matrix.tag }})
+    if: inputs.vex-file != ''
+    needs:
+      - resolve
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        tag: ${{ fromJSON(inputs.tags) }}
+
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+      # actions/attest@v4 records artifact storage metadata
+      artifact-metadata: write
+
+    env:
+      PREDICATE_TYPE_OPENVEX: https://openvex.dev/ns/v0.2.0
+
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@v2.24.1
+        with:
+          disable-sudo: true
+          egress-policy: audit
+
+      # The checkout provides the caller's VEX document named by vex-file.
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Log in to container registry
+        uses: docker/login-action@v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ secrets.private-package-token && (secrets.private-package-username || github.repository_owner) || github.actor }}
+          password: ${{ secrets.private-package-token || secrets.GITHUB_TOKEN }}
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@v4.1.4
+
+      - name: Install crane
+        uses: $/.github/actions/setup-tools
+        with:
+          crane: "true"
+
+      - name: Resolve tag to index digest
+        id: index
+        env:
+          IMAGE_NAME: ${{ inputs.image-name }}
+          TAG: ${{ matrix.tag }}
+        run: |
+          if ! DIGEST=$(crane digest "ghcr.io/${IMAGE_NAME}:${TAG}"); then
+            echo "::error::Failed to resolve ghcr.io/${IMAGE_NAME}:${TAG}"
+            exit 1
+          fi
+          echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
+
+      # A vex-file input naming a missing or unparseable document is a
+      # caller misconfiguration, not a skip.
+      - name: Validate VEX document
+        env:
+          VEX_FILE: ${{ inputs.vex-file }}
+        run: |
+          if ! jq -e '."@context"' "${VEX_FILE}" > /dev/null; then
+            echo "::error::vex-file '${VEX_FILE}' is not an OpenVEX document"
+            exit 1
+          fi
+
+      - name: Check whether this document is already attested
+        id: existing
+        env:
+          IMAGE_NAME: ${{ inputs.image-name }}
+          DIGEST: ${{ steps.index.outputs.digest }}
+          VEX_FILE: ${{ inputs.vex-file }}
+        run: |
+          # Compare the current document against every OpenVEX attestation
+          # already on the index digest; re-attesting an identical document
+          # would only accumulate duplicate attestations.
+          CURRENT=$(jq -S . "${VEX_FILE}")
+          BUNDLES=$(mktemp)
+          cosign download attestation \
+            --predicate-type "${PREDICATE_TYPE_OPENVEX}" \
+            "ghcr.io/${IMAGE_NAME}@${DIGEST}" > "${BUNDLES}" 2>/dev/null || true
+          MATCH=false
+          while IFS= read -r bundle; do
+            [[ -z "${bundle}" ]] && continue
+            PREDICATE=$(jq -r '.dsseEnvelope.payload // .payload' <<<"${bundle}" \
+              | base64 -d 2>/dev/null | jq -S '.predicate' 2>/dev/null) || continue
+            if [[ "${PREDICATE}" == "${CURRENT}" ]]; then
+              MATCH=true
+              break
+            fi
+          done < "${BUNDLES}"
+          echo "up-to-date=${MATCH}" >> "$GITHUB_OUTPUT"
+          if [[ "${MATCH}" == "true" ]]; then
+            echo "Current VEX document is already attested; skipping."
+          fi
+
+      - name: Attest VEX document
+        if: steps.existing.outputs.up-to-date != 'true'
+        uses: actions/attest@v4.2.2
+        with:
+          subject-name: ghcr.io/${{ inputs.image-name }}
+          subject-digest: ${{ steps.index.outputs.digest }}
+          predicate-type: ${{ env.PREDICATE_TYPE_OPENVEX }}
+          predicate-path: ${{ inputs.vex-file }}
+          push-to-registry: true
