@@ -186,10 +186,11 @@ jobs:
       - name: Install cosign
         uses: sigstore/cosign-installer@v4.1.4
 
-      - name: Install Grype
+      - name: Install Grype and Syft
         uses: $/.github/actions/setup-tools
         with:
           grype: "true"
+          syft: "true"
 
       - name: Derive slugs
         id: slugs
@@ -227,6 +228,18 @@ jobs:
             exit 1
           fi
           echo "SBOM: $(jq -r '.name // "unnamed"' sbom.spdx.json), $(jq '.packages | length' sbom.spdx.json) packages"
+
+      # Grype matches OpenVEX product identifiers against the scanned
+      # source's repo digests, and an SPDX document carries none — scanned
+      # as-is, every VEX statement silently fails to apply. Convert to
+      # syft-json and restore the digest identity from IMAGE_REF so the
+      # caller's VEX document works the same here as in build-time scans.
+      - name: Restore image identity for VEX matching
+        run: |
+          syft convert sbom.spdx.json -o syft-json=sbom.syft.json
+          jq --arg ref "${IMAGE_REF}" \
+            '.source.metadata.repoDigests = [$ref]' \
+            sbom.syft.json > sbom.grype.json
 
       - name: Scan SBOM
         id: scan-gate
@@ -268,7 +281,7 @@ jobs:
           # failing here keeps the gate annotation from blaming
           # vulnerabilities for a crash.
           rc=0
-          grype "${ARGS[@]}" sbom:sbom.spdx.json || rc=$?
+          grype "${ARGS[@]}" sbom:sbom.grype.json || rc=$?
           if [[ "${rc}" -eq 0 ]]; then
             echo "gate=passed" >> "$GITHUB_OUTPUT"
           elif jq -e '.matches' rescan.json > /dev/null 2>&1; then
