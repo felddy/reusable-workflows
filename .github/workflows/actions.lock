@@ -87,7 +87,7 @@ workflows:
         - 'step-security/harden-runner@v2.24.1'
     '.github/workflows/dockerhub-description.yml':
         - 'actions/checkout@v7.0.1'
-        - 'peter-evans/dockerhub-description@v5.0.0'
+        - 'peter-evans/dockerhub-description@v5.0.1'
         - 'step-security/harden-runner@v2.24.1'
     '.github/workflows/label-automerge.yml': []
     '.github/workflows/label-prs.yml':
@@ -333,9 +333,9 @@ dependencies:
         commit: 'sha1-23f22cd43608bae7a1f1fa2603d7314dee9538a5'
         owner_id: 67707773
         repo_id: 421101922
-    'peter-evans/dockerhub-description@v5.0.0':
-        ref: 'v5.0.0'
-        commit: 'sha1-1b9a80c056b620d92cedb9d9b5a223409c68ddfa'
+    'peter-evans/dockerhub-description@v5.0.1':
+        ref: 'v5.0.1'
+        commit: 'sha1-19aa72802ae6730a0c3106ae5a7927a91d2177d4'
         owner_id: 18365890
         repo_id: 193685475
     'renovatebot/github-action@v48.0.4':

@@ -47,7 +47,7 @@ jobs:
           persist-credentials: false
 
       - name: DockerHub Description
-        uses: peter-evans/dockerhub-description@v5.0.0
+        uses: peter-evans/dockerhub-description@v5.0.1
         with:
           password: ${{ secrets.docker-hub-password }}
           readme-filepath: ${{ inputs.file-path }}
